@@ -23,6 +23,9 @@ jobs:
           python3 -m py_compile scripts/*.py
           echo "✓ $(ls scripts/*.py | wc -l) 个脚本语法通过"
 
+      - name: 安装测试依赖
+        run: python3 -m pip install lxml==6.1.1
+
       - name: 业务回归
         run: python3 -m unittest discover -s tests -p 'test_*.py'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
