@@ -219,9 +219,9 @@ class ResearchDashboardFundamentalTests(unittest.TestCase):
         build = (ROOT / "scripts" / "build_research_dashboard.py").read_text(encoding="utf-8")
         self.assertIn('id="view-decisions"', html)
         self.assertIn("futuresResearchDecisions.v1", app)
-        self.assertIn("数据 / 证据", app)
-        self.assertIn('option("judgment","判断"', app)
-        self.assertIn('option("execution","执行"', app)
+        self.assertIn("查看当日席位证据", app)
+        self.assertIn('attrField("judgment","判断错？")', app)
+        self.assertIn('attrField("execution","执行错？")', app)
         self.assertIn('TARGET_DIR / "run-manifest.json"', build)
 
     def test_decision_filters_watchlist_and_seat_actions_are_wired(self):
@@ -248,7 +248,8 @@ class ResearchDashboardFundamentalTests(unittest.TestCase):
         self.assertNotIn('name="seeRight"', app)
         self.assertNotIn('name="doRight"', app)
         self.assertNotIn('name="doWell"', app)
-        self.assertIn('seeRight: "pending"', app)
+        self.assertIn('Object.assign(record, values, {attribution, updatedAt:', app)
+        self.assertIn('record.selfInquiry', app)
         self.assertIn("signClass(numeric(group.longChange) - numeric(group.shortChange))", app)
         self.assertNotIn("detail-wuxing", app)
         self.assertNotIn("三组存量与今日边际", app)

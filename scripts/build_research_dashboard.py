@@ -956,15 +956,24 @@ def main() -> None:
 
     requested_date = os.environ.get("REPORT_DATE", "").strip()
     target_date = requested_date or common_dates[0]
-    if target_date not in common_dates[:30]:
+    if target_date not in common_dates:
         raise SystemExit(f"No build inputs were found for REPORT_DATE={target_date}.")
-    generated_snapshots = {date: build_snapshot(date) for date in common_dates[:30]}
+    generated_snapshots = {target_date: build_snapshot(target_date)}
     validate_seat_evidence(
         generated_snapshots[target_date],
         read_csv(ROOT / "data" / f"qhkch_main_position_rows_{target_date}.csv"),
         target_date,
     )
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    # Preserve published evidence before producing a new date. No private data is copied.
+    deployed = Path(os.environ.get("PUBLIC_REPO_DIR", str(ROOT.parent / "futures-workstation"))) / "data" / "snapshots"
+    if deployed.is_dir():
+        for old in deployed.glob("*.json"):
+            if re.fullmatch(r"\d{8}", old.stem) and not (SNAPSHOT_DIR / old.name).exists():
+                shutil.copy2(old, SNAPSHOT_DIR / old.name)
+    target_path = SNAPSHOT_DIR / f"{target_date}.json"
+    if target_path.exists() and os.environ.get("REBUILD_SNAPSHOT") != "1":
+        raise SystemExit("Snapshot already exists; inspect evidence changes before explicitly setting REBUILD_SNAPSHOT=1")
     for date, snapshot in generated_snapshots.items():
         with (SNAPSHOT_DIR / f"{date}.json").open("w", encoding="utf-8") as handle:
             json.dump(snapshot, handle, ensure_ascii=False, separators=(",", ":"))
@@ -977,14 +986,15 @@ def main() -> None:
                 persisted_snapshots[path.stem] = payload
     snapshots = {
         date: persisted_snapshots[date]
-        for date in sorted(persisted_snapshots, reverse=True)[:30]
+        for date in sorted(persisted_snapshots, reverse=True)
     }
     history: list[dict] = []
     for date in sorted(snapshots):
         history.append(snapshots[date])
-        snapshots[date]["cta"] = build_cta_rows(history, load_loss_rows(date), load_option_rows(date))
-        with (SNAPSHOT_DIR / f"{date}.json").open("w", encoding="utf-8") as handle:
-            json.dump(snapshots[date], handle, ensure_ascii=False, separators=(",", ":"))
+        if date == target_date:
+            snapshots[date]["cta"] = build_cta_rows(history, load_loss_rows(date), load_option_rows(date))
+            with (SNAPSHOT_DIR / f"{date}.json").open("w", encoding="utf-8") as handle:
+                json.dump(snapshots[date], handle, ensure_ascii=False, separators=(",", ":"))
     generated_at = datetime.now(BEIJING)
     payload = {
         "generatedAt": generated_at.isoformat(timespec="seconds"),
@@ -1013,8 +1023,8 @@ def main() -> None:
     index_path.write_text(index_html, encoding="utf-8")
     data_dir = TARGET_DIR / "data"
     data_dir.mkdir(exist_ok=True)
-    with (data_dir / "dashboard.json").open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+    for obsolete in ("dashboard.json", "dashboard-lite.json"):
+        (data_dir / obsolete).unlink(missing_ok=True)
     # 首屏加速：页面先拉这份几 KB 的 meta + 最新日快照，其余历史快照由 app.js 按需补载
     meta_payload = {
         "generatedAt": payload["generatedAt"],
@@ -1042,7 +1052,7 @@ def main() -> None:
                 "mysteelFundamentalSourceFile",
             )
         },
-        "outputs": ["index.html", "styles.css", "app.js", "data/dashboard.json"],
+        "outputs": ["index.html", "styles-v2.css", "app.js", "history-store.js", "journal-sync.js", "data/dashboard-meta.json", "data/snapshots/"],
     }
     with (TARGET_DIR / "run-manifest.json").open("w", encoding="utf-8") as handle:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
