@@ -24,7 +24,7 @@ jobs:
           echo "✓ $(ls scripts/*.py | wc -l) 个脚本语法通过"
 
       - name: 安装测试依赖
-        run: python3 -m pip install lxml==6.1.1
+        run: python3 -m pip install lxml==6.1.1 pandas==2.2.3
 
       - name: 业务回归
         run: python3 -m unittest discover -s tests -p 'test_*.py'
