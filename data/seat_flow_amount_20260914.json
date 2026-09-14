@@ -1,0 +1,2157 @@
+{
+ "date": "2026-09-14",
+ "fetchedAt": "2026-09-14T17:06:56+08:00",
+ "brokers": {
+  "高盛期货": [
+   {
+    "variety": "豆粕",
+    "symbol": "M",
+    "netValueChange": -63000000.0
+   },
+   {
+    "variety": "沪铜",
+    "symbol": "CU",
+    "netValueChange": -730000000.0
+   },
+   {
+    "variety": "豆油",
+    "symbol": "Y",
+    "netValueChange": -30000000.0
+   },
+   {
+    "variety": "菜油",
+    "symbol": "OI",
+    "netValueChange": 41000000.0
+   },
+   {
+    "variety": "沪锌",
+    "symbol": "ZN",
+    "netValueChange": 112999999.99999999
+   },
+   {
+    "variety": "PTA",
+    "symbol": "TA",
+    "netValueChange": 89000000.0
+   },
+   {
+    "variety": "沪铝",
+    "symbol": "AL",
+    "netValueChange": -243000000.00000003
+   },
+   {
+    "variety": "沪金",
+    "symbol": "AU",
+    "netValueChange": 159000000.0
+   },
+   {
+    "variety": "甲醇",
+    "symbol": "MA",
+    "netValueChange": 212000000.0
+   },
+   {
+    "variety": "PP",
+    "symbol": "PP",
+    "netValueChange": -83000000.0
+   },
+   {
+    "variety": "20号胶",
+    "symbol": "NR",
+    "netValueChange": 34000000.0
+   },
+   {
+    "variety": "沥青",
+    "symbol": "BU",
+    "netValueChange": -10000000.0
+   },
+   {
+    "variety": "液化气",
+    "symbol": "",
+    "netValueChange": 227000000.0
+   },
+   {
+    "variety": "铁矿石",
+    "symbol": "I",
+    "netValueChange": -119000000.0
+   },
+   {
+    "variety": "硅铁",
+    "symbol": "SF",
+    "netValueChange": -3000000.0
+   },
+   {
+    "variety": "塑料",
+    "symbol": "L",
+    "netValueChange": 164000000.0
+   },
+   {
+    "variety": "苯乙烯",
+    "symbol": "EB",
+    "netValueChange": 101000000.0
+   },
+   {
+    "variety": "瓶片",
+    "symbol": "PR",
+    "netValueChange": 60000000.0
+   },
+   {
+    "variety": "国际铜",
+    "symbol": "BC",
+    "netValueChange": -135000000.0
+   },
+   {
+    "variety": "乙二醇",
+    "symbol": "EG",
+    "netValueChange": 101000000.0
+   },
+   {
+    "variety": "燃料油",
+    "symbol": "",
+    "netValueChange": 51000000.0
+   },
+   {
+    "variety": "碳酸锂",
+    "symbol": "LC",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "短纤",
+    "symbol": "PF",
+    "netValueChange": -8000000.0
+   },
+   {
+    "variety": "多晶硅",
+    "symbol": "PS",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "豆二",
+    "symbol": "B",
+    "netValueChange": -95000000.0
+   },
+   {
+    "variety": "沪锡",
+    "symbol": "SN",
+    "netValueChange": -279000000.0
+   },
+   {
+    "variety": "工业硅",
+    "symbol": "SI",
+    "netValueChange": -10000000.0
+   },
+   {
+    "variety": "对二甲苯",
+    "symbol": "PX",
+    "netValueChange": 76000000.0
+   },
+   {
+    "variety": "低硫油",
+    "symbol": "",
+    "netValueChange": -71000000.0
+   },
+   {
+    "variety": "锰硅",
+    "symbol": "SM",
+    "netValueChange": -400000000.0
+   },
+   {
+    "variety": "不锈钢",
+    "symbol": "SS",
+    "netValueChange": -112999999.99999999
+   },
+   {
+    "variety": "沪铅",
+    "symbol": "PB",
+    "netValueChange": -80000000.0
+   },
+   {
+    "variety": "沪银",
+    "symbol": "AG",
+    "netValueChange": 34000000.0
+   },
+   {
+    "variety": "纸浆",
+    "symbol": "SP",
+    "netValueChange": -8000000.0
+   },
+   {
+    "variety": "菜粕",
+    "symbol": "RM",
+    "netValueChange": -124000000.0
+   },
+   {
+    "variety": "花生",
+    "symbol": "PK",
+    "netValueChange": -23000000.0
+   },
+   {
+    "variety": "沪镍",
+    "symbol": "NI",
+    "netValueChange": -88000000.0
+   },
+   {
+    "variety": "豆一",
+    "symbol": "A",
+    "netValueChange": -224000000.00000003
+   },
+   {
+    "variety": "纯碱",
+    "symbol": "SA",
+    "netValueChange": -28000000.000000004
+   },
+   {
+    "variety": "PVC",
+    "symbol": "V",
+    "netValueChange": -136000000.0
+   },
+   {
+    "variety": "玻璃",
+    "symbol": "FG",
+    "netValueChange": -204000000.0
+   },
+   {
+    "variety": "白糖",
+    "symbol": "SR",
+    "netValueChange": -241000000.0
+   },
+   {
+    "variety": "螺纹钢",
+    "symbol": "RB",
+    "netValueChange": -318000000.0
+   },
+   {
+    "variety": "棕榈油",
+    "symbol": "P",
+    "netValueChange": -864000000.0
+   }
+  ],
+  "瑞银期货": [
+   {
+    "variety": "菜油",
+    "symbol": "OI",
+    "netValueChange": 5000000.0
+   },
+   {
+    "variety": "豆粕",
+    "symbol": "M",
+    "netValueChange": 17000000.0
+   },
+   {
+    "variety": "豆油",
+    "symbol": "Y",
+    "netValueChange": 17000000.0
+   },
+   {
+    "variety": "PTA",
+    "symbol": "TA",
+    "netValueChange": 6000000.0
+   },
+   {
+    "variety": "20号胶",
+    "symbol": "NR",
+    "netValueChange": 63000000.0
+   },
+   {
+    "variety": "苯乙烯",
+    "symbol": "EB",
+    "netValueChange": 68000000.0
+   },
+   {
+    "variety": "菜粕",
+    "symbol": "RM",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "沪铝",
+    "symbol": "AL",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "塑料",
+    "symbol": "L",
+    "netValueChange": -13000000.0
+   },
+   {
+    "variety": "沪锡",
+    "symbol": "SN",
+    "netValueChange": -8000000.0
+   },
+   {
+    "variety": "乙二醇",
+    "symbol": "EG",
+    "netValueChange": 1000000.0
+   },
+   {
+    "variety": "沪锌",
+    "symbol": "ZN",
+    "netValueChange": -11000000.0
+   },
+   {
+    "variety": "液化气",
+    "symbol": "",
+    "netValueChange": 19000000.0
+   },
+   {
+    "variety": "燃料油",
+    "symbol": "",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "沥青",
+    "symbol": "BU",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "低硫油",
+    "symbol": "",
+    "netValueChange": -67000000.00000001
+   },
+   {
+    "variety": "豆二",
+    "symbol": "B",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "PVC",
+    "symbol": "V",
+    "netValueChange": 370000000.0
+   },
+   {
+    "variety": "沪铅",
+    "symbol": "PB",
+    "netValueChange": 3000000.0
+   },
+   {
+    "variety": "纸浆",
+    "symbol": "SP",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "国际铜",
+    "symbol": "BC",
+    "netValueChange": -38000000.0
+   },
+   {
+    "variety": "铁矿石",
+    "symbol": "I",
+    "netValueChange": 0.0
+   },
+   {
+    "variety": "对二甲苯",
+    "symbol": "PX",
+    "netValueChange": -24000000.0
+   },
+   {
+    "variety": "不锈钢",
+    "symbol": "SS",
+    "netValueChange": -9000000.0
+   },
+   {
+    "variety": "玻璃",
+    "symbol": "FG",
+    "netValueChange": 11000000.0
+   },
+   {
+    "variety": "50上证",
+    "symbol": "",
+    "netValueChange": 63000000.0
+   },
+   {
+    "variety": "螺纹钢",
+    "symbol": "RB",
+    "netValueChange": 10000000.0
+   },
+   {
+    "variety": "300沪深",
+    "symbol": "",
+    "netValueChange": 92000000.0
+   },
+   {
+    "variety": "500中证",
+    "symbol": "",
+    "netValueChange": -42000000.0
+   },
+   {
+    "variety": "1000中证",
+    "symbol": "",
+    "netValueChange": 615000000.0
+   }
+  ],
+  "摩根大通": [
+   {
+    "variety": "菜油",
+    "symbol": "OI",
+    "netValueChange": -8000000.0
+   },
+   {
+    "variety": "棕榈油",
+    "symbol": "P",
+    "netValueChange": 728000000.0
+   },
+   {
+    "variety": "豆油",
+    "symbol": "Y",
+    "netValueChange": -433000000.0
+   },
+   {
+    "variety": "PTA",
+    "symbol": "TA",
+    "netValueChange": 149000000.0
+   },
+   {
+    "variety": "300沪深",
+    "symbol": "",
+    "netValueChange": -5000000.0
+   },
+   {
+    "variety": "豆一",
+    "symbol": "A",
+    "netValueChange": 56999999.99999999
+   },
+   {
+    "variety": "20号胶",
+    "symbol": "NR",
+    "netValueChange": 16000000.0
+   },
+   {
+    "variety": "沪锌",
+    "symbol": "ZN",
+    "netValueChange": 28000000.000000004
+   },
+   {
+    "variety": "低硫油",
+    "symbol": "",
+    "netValueChange": -13000000.0
+   },
+   {
+    "variety": "豆二",
+    "symbol": "B",
+    "netValueChange": 52000000.0
+   },
+   {
+    "variety": "PP",
+    "symbol": "PP",
+    "netValueChange": 5000000.0
+   },
+   {
+    "variety": "国际铜",
+    "symbol": "BC",
+    "netValueChange": -46000000.0
+   },
+   {
+    "variety": "短纤",
+    "symbol": "PF",
+    "netValueChange": 8000000.0
+   },
+   {
+    "variety": "瓶片",
+    "symbol": "PR",
+    "netValueChange": 28999999.999999996
+   },
+   {
+    "variety": "对二甲苯",
+    "symbol": "PX",
+    "netValueChange": 91000000.0
+   },
+   {
+    "variety": "菜粕",
+    "symbol": "RM",
+    "netValueChange": 79000000.0
+   },
+   {
+    "variety": "沪铅",
+    "symbol": "PB",
+    "netValueChange": -19000000.0
+   },
+   {
+    "variety": "不锈钢",
+    "symbol": "SS",
+    "netValueChange": -85000000.0
+   },
+   {
+    "variety": "淀粉",
+    "symbol": "CS",
+    "netValueChange": 0.0
+   },
+   {
+    "variety": "玉米",
+    "symbol": "C",
+    "netValueChange": -23000000.0
+   },
+   {
+    "variety": "液化气",
+    "symbol": "",
+    "netValueChange": 6000000.0
+   },
+   {
+    "variety": "豆粕",
+    "symbol": "M",
+    "netValueChange": 120000000.0
+   },
+   {
+    "variety": "沪铜",
+    "symbol": "CU",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "铁矿石",
+    "symbol": "I",
+    "netValueChange": 3000000.0
+   },
+   {
+    "variety": "花生",
+    "symbol": "PK",
+    "netValueChange": -11000000.0
+   },
+   {
+    "variety": "沪镍",
+    "symbol": "NI",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "1000中证",
+    "symbol": "",
+    "netValueChange": 118000000.0
+   },
+   {
+    "variety": "500中证",
+    "symbol": "",
+    "netValueChange": -225000000.0
+   }
+  ],
+  "国泰君安": [
+   {
+    "variety": "沪金",
+    "symbol": "AU",
+    "netValueChange": -999000000.0
+   },
+   {
+    "variety": "三十债",
+    "symbol": "",
+    "netValueChange": 1302000000.0
+   },
+   {
+    "variety": "300沪深",
+    "symbol": "",
+    "netValueChange": -537000000.0
+   },
+   {
+    "variety": "豆粕",
+    "symbol": "M",
+    "netValueChange": 183000000.0
+   },
+   {
+    "variety": "豆油",
+    "symbol": "Y",
+    "netValueChange": 125000000.0
+   },
+   {
+    "variety": "50上证",
+    "symbol": "",
+    "netValueChange": -98000000.0
+   },
+   {
+    "variety": "碳酸锂",
+    "symbol": "LC",
+    "netValueChange": 27000000.0
+   },
+   {
+    "variety": "甲醇",
+    "symbol": "MA",
+    "netValueChange": 173000000.0
+   },
+   {
+    "variety": "十债",
+    "symbol": "",
+    "netValueChange": 1993000000.0
+   },
+   {
+    "variety": "沪铜",
+    "symbol": "CU",
+    "netValueChange": -809000000.0
+   },
+   {
+    "variety": "沥青",
+    "symbol": "BU",
+    "netValueChange": -86000000.0
+   },
+   {
+    "variety": "沪锌",
+    "symbol": "ZN",
+    "netValueChange": -303000000.0
+   },
+   {
+    "variety": "棕榈油",
+    "symbol": "P",
+    "netValueChange": 400000000.0
+   },
+   {
+    "variety": "菜油",
+    "symbol": "OI",
+    "netValueChange": -9000000.0
+   },
+   {
+    "variety": "PP",
+    "symbol": "PP",
+    "netValueChange": -5000000.0
+   },
+   {
+    "variety": "PTA",
+    "symbol": "TA",
+    "netValueChange": -103000000.0
+   },
+   {
+    "variety": "豆一",
+    "symbol": "A",
+    "netValueChange": -89000000.0
+   },
+   {
+    "variety": "不锈钢",
+    "symbol": "SS",
+    "netValueChange": -13000000.0
+   },
+   {
+    "variety": "棉纱",
+    "symbol": "CY",
+    "netValueChange": 24000000.0
+   },
+   {
+    "variety": "苯乙烯",
+    "symbol": "EB",
+    "netValueChange": 89000000.0
+   },
+   {
+    "variety": "焦煤",
+    "symbol": "JM",
+    "netValueChange": -188000000.0
+   },
+   {
+    "variety": "沪铅",
+    "symbol": "PB",
+    "netValueChange": -61000000.0
+   },
+   {
+    "variety": "双胶纸",
+    "symbol": "",
+    "netValueChange": -23000000.0
+   },
+   {
+    "variety": "国际铜",
+    "symbol": "BC",
+    "netValueChange": 124000000.0
+   },
+   {
+    "variety": "粳米",
+    "symbol": "",
+    "netValueChange": 0.0
+   },
+   {
+    "variety": "丙烯",
+    "symbol": "",
+    "netValueChange": 56000000.00000001
+   },
+   {
+    "variety": "硅铁",
+    "symbol": "SF",
+    "netValueChange": 212000000.0
+   },
+   {
+    "variety": "对二甲苯",
+    "symbol": "PX",
+    "netValueChange": 185000000.0
+   },
+   {
+    "variety": "铝合金",
+    "symbol": "",
+    "netValueChange": 12000000.0
+   },
+   {
+    "variety": "淀粉",
+    "symbol": "CS",
+    "netValueChange": -40000000.0
+   },
+   {
+    "variety": "花生",
+    "symbol": "PK",
+    "netValueChange": 11000000.0
+   },
+   {
+    "variety": "苹果",
+    "symbol": "AP",
+    "netValueChange": 14000000.000000002
+   },
+   {
+    "variety": "低硫油",
+    "symbol": "",
+    "netValueChange": -72000000.0
+   },
+   {
+    "variety": "工业硅",
+    "symbol": "SI",
+    "netValueChange": 56000000.00000001
+   },
+   {
+    "variety": "豆二",
+    "symbol": "B",
+    "netValueChange": 137000000.0
+   },
+   {
+    "variety": "纯苯",
+    "symbol": "BZ",
+    "netValueChange": 115999999.99999999
+   },
+   {
+    "variety": "燃料油",
+    "symbol": "",
+    "netValueChange": -107000000.0
+   },
+   {
+    "variety": "塑料",
+    "symbol": "L",
+    "netValueChange": -21000000.0
+   },
+   {
+    "variety": "瓶片",
+    "symbol": "PR",
+    "netValueChange": 43000000.0
+   },
+   {
+    "variety": "尿素",
+    "symbol": "UR",
+    "netValueChange": -28999999.999999996
+   },
+   {
+    "variety": "纸浆",
+    "symbol": "SP",
+    "netValueChange": -22000000.0
+   },
+   {
+    "variety": "液化气",
+    "symbol": "",
+    "netValueChange": -107000000.0
+   },
+   {
+    "variety": "沪锡",
+    "symbol": "SN",
+    "netValueChange": -62000000.0
+   },
+   {
+    "variety": "鸡蛋",
+    "symbol": "JD",
+    "netValueChange": -112999999.99999999
+   },
+   {
+    "variety": "白糖",
+    "symbol": "SR",
+    "netValueChange": -169000000.0
+   },
+   {
+    "variety": "菜粕",
+    "symbol": "RM",
+    "netValueChange": -76000000.0
+   },
+   {
+    "variety": "锰硅",
+    "symbol": "SM",
+    "netValueChange": -118000000.0
+   },
+   {
+    "variety": "螺纹钢",
+    "symbol": "RB",
+    "netValueChange": 275000000.0
+   },
+   {
+    "variety": "短纤",
+    "symbol": "PF",
+    "netValueChange": 39000000.0
+   },
+   {
+    "variety": "氧化铝",
+    "symbol": "AO",
+    "netValueChange": 24000000.0
+   },
+   {
+    "variety": "玉米",
+    "symbol": "C",
+    "netValueChange": -266000000.0
+   },
+   {
+    "variety": "烧碱",
+    "symbol": "SH",
+    "netValueChange": 33000000.0
+   },
+   {
+    "variety": "500中证",
+    "symbol": "",
+    "netValueChange": 186000000.0
+   },
+   {
+    "variety": "红枣",
+    "symbol": "CJ",
+    "netValueChange": -27000000.0
+   },
+   {
+    "variety": "合成橡胶",
+    "symbol": "BR",
+    "netValueChange": -114999999.99999999
+   },
+   {
+    "variety": "热卷",
+    "symbol": "HC",
+    "netValueChange": 129000000.0
+   },
+   {
+    "variety": "棉花",
+    "symbol": "CF",
+    "netValueChange": 65000000.0
+   },
+   {
+    "variety": "乙二醇",
+    "symbol": "EG",
+    "netValueChange": -285000000.0
+   },
+   {
+    "variety": "天然橡胶",
+    "symbol": "",
+    "netValueChange": 87000000.0
+   },
+   {
+    "variety": "焦炭",
+    "symbol": "J",
+    "netValueChange": -80000000.0
+   },
+   {
+    "variety": "PVC",
+    "symbol": "V",
+    "netValueChange": 25000000.0
+   },
+   {
+    "variety": "多晶硅",
+    "symbol": "PS",
+    "netValueChange": -4000000.0
+   },
+   {
+    "variety": "沪铝",
+    "symbol": "AL",
+    "netValueChange": -522000000.0
+   },
+   {
+    "variety": "1000中证",
+    "symbol": "",
+    "netValueChange": 3242000000.0
+   },
+   {
+    "variety": "纯碱",
+    "symbol": "SA",
+    "netValueChange": -282000000.0
+   },
+   {
+    "variety": "20号胶",
+    "symbol": "NR",
+    "netValueChange": -304000000.0
+   },
+   {
+    "variety": "玻璃",
+    "symbol": "FG",
+    "netValueChange": -187000000.0
+   },
+   {
+    "variety": "铁矿石",
+    "symbol": "I",
+    "netValueChange": 183000000.0
+   },
+   {
+    "variety": "沪银",
+    "symbol": "AG",
+    "netValueChange": -795000000.0
+   },
+   {
+    "variety": "生猪",
+    "symbol": "LH",
+    "netValueChange": -121000000.0
+   },
+   {
+    "variety": "沪镍",
+    "symbol": "NI",
+    "netValueChange": -62000000.0
+   },
+   {
+    "variety": "五债",
+    "symbol": "",
+    "netValueChange": 1586000000.0
+   },
+   {
+    "variety": "二债",
+    "symbol": "",
+    "netValueChange": 2577000000.0
+   }
+  ],
+  "东证期货": [
+   {
+    "variety": "沪金",
+    "symbol": "AU",
+    "netValueChange": 240000000.0
+   },
+   {
+    "variety": "三十债",
+    "symbol": "",
+    "netValueChange": -4109000000.0000005
+   },
+   {
+    "variety": "棉花",
+    "symbol": "CF",
+    "netValueChange": 10000000.0
+   },
+   {
+    "variety": "PTA",
+    "symbol": "TA",
+    "netValueChange": -76000000.0
+   },
+   {
+    "variety": "沪铝",
+    "symbol": "AL",
+    "netValueChange": -9000000.0
+   },
+   {
+    "variety": "沪锌",
+    "symbol": "ZN",
+    "netValueChange": 115999999.99999999
+   },
+   {
+    "variety": "甲醇",
+    "symbol": "MA",
+    "netValueChange": 113999999.99999999
+   },
+   {
+    "variety": "50上证",
+    "symbol": "",
+    "netValueChange": -156000000.0
+   },
+   {
+    "variety": "铁矿石",
+    "symbol": "I",
+    "netValueChange": 60000000.0
+   },
+   {
+    "variety": "天然橡胶",
+    "symbol": "",
+    "netValueChange": -41000000.0
+   },
+   {
+    "variety": "1000中证",
+    "symbol": "",
+    "netValueChange": 1044999999.9999999
+   },
+   {
+    "variety": "乙二醇",
+    "symbol": "EG",
+    "netValueChange": 125000000.0
+   },
+   {
+    "variety": "棕榈油",
+    "symbol": "P",
+    "netValueChange": -67000000.00000001
+   },
+   {
+    "variety": "焦煤",
+    "symbol": "JM",
+    "netValueChange": 605000000.0
+   },
+   {
+    "variety": "PP",
+    "symbol": "PP",
+    "netValueChange": -303000000.0
+   },
+   {
+    "variety": "沥青",
+    "symbol": "BU",
+    "netValueChange": 134000000.00000001
+   },
+   {
+    "variety": "热卷",
+    "symbol": "HC",
+    "netValueChange": -2000000.0
+   },
+   {
+    "variety": "硅铁",
+    "symbol": "SF",
+    "netValueChange": 212000000.0
+   },
+   {
+    "variety": "淀粉",
+    "symbol": "CS",
+    "netValueChange": 66000000.0
+   },
+   {
+    "variety": "焦炭",
+    "symbol": "J",
+    "netValueChange": 84000000.0
+   },
+   {
+    "variety": "对二甲苯",
+    "symbol": "PX",
+    "netValueChange": -135000000.0
+   },
+   {
+    "variety": "锰硅",
+    "symbol": "SM",
+    "netValueChange": -56999999.99999999
+   },
+   {
+    "variety": "螺纹钢",
+    "symbol": "RB",
+    "netValueChange": 484000000.0
+   },
+   {
+    "variety": "工业硅",
+    "symbol": "SI",
+    "netValueChange": 358000000.0
+   },
+   {
+    "variety": "鸡蛋",
+    "symbol": "JD",
+    "netValueChange": -57999999.99999999
+   },
+   {
+    "variety": "铝合金",
+    "symbol": "",
+    "netValueChange": 23000000.0
+   },
+   {
+    "variety": "苹果",
+    "symbol": "AP",
+    "netValueChange": -9000000.0
+   },
+   {
+    "variety": "沪镍",
+    "symbol": "NI",
+    "netValueChange": 54000000.0
+   },
+   {
+    "variety": "塑料",
+    "symbol": "L",
+    "netValueChange": 74000000.0
+   },
+   {
+    "variety": "瓶片",
+    "symbol": "PR",
+    "netValueChange": -49000000.0
+   },
+   {
+    "variety": "20号胶",
+    "symbol": "NR",
+    "netValueChange": 112000000.00000001
+   },
+   {
+    "variety": "丙烯",
+    "symbol": "",
+    "netValueChange": -34000000.0
+   },
+   {
+    "variety": "燃料油",
+    "symbol": "",
+    "netValueChange": -343000000.0
+   },
+   {
+    "variety": "合成橡胶",
+    "symbol": "BR",
+    "netValueChange": 79000000.0
+   },
+   {
+    "variety": "白糖",
+    "symbol": "SR",
+    "netValueChange": 269000000.0
+   },
+   {
+    "variety": "短纤",
+    "symbol": "PF",
+    "netValueChange": 16000000.0
+   },
+   {
+    "variety": "粳米",
+    "symbol": "",
+    "netValueChange": 1000000.0
+   },
+   {
+    "variety": "油菜籽",
+    "symbol": "",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "棉纱",
+    "symbol": "CY",
+    "netValueChange": -36000000.0
+   },
+   {
+    "variety": "纯苯",
+    "symbol": "BZ",
+    "netValueChange": -43000000.0
+   },
+   {
+    "variety": "双胶纸",
+    "symbol": "",
+    "netValueChange": -10000000.0
+   },
+   {
+    "variety": "多晶硅",
+    "symbol": "PS",
+    "netValueChange": 48000000.0
+   },
+   {
+    "variety": "沪锡",
+    "symbol": "SN",
+    "netValueChange": 153000000.0
+   },
+   {
+    "variety": "沪银",
+    "symbol": "AG",
+    "netValueChange": 173000000.0
+   },
+   {
+    "variety": "氧化铝",
+    "symbol": "AO",
+    "netValueChange": -17000000.0
+   },
+   {
+    "variety": "菜粕",
+    "symbol": "RM",
+    "netValueChange": -348000000.0
+   },
+   {
+    "variety": "国际铜",
+    "symbol": "BC",
+    "netValueChange": -64000000.0
+   },
+   {
+    "variety": "不锈钢",
+    "symbol": "SS",
+    "netValueChange": 42000000.0
+   },
+   {
+    "variety": "花生",
+    "symbol": "PK",
+    "netValueChange": -56999999.99999999
+   },
+   {
+    "variety": "沪铅",
+    "symbol": "PB",
+    "netValueChange": 99000000.0
+   },
+   {
+    "variety": "低硫油",
+    "symbol": "",
+    "netValueChange": -129000000.0
+   },
+   {
+    "variety": "液化气",
+    "symbol": "",
+    "netValueChange": -122000000.0
+   },
+   {
+    "variety": "PVC",
+    "symbol": "V",
+    "netValueChange": 548000000.0
+   },
+   {
+    "variety": "豆一",
+    "symbol": "A",
+    "netValueChange": -74000000.0
+   },
+   {
+    "variety": "豆二",
+    "symbol": "B",
+    "netValueChange": 24000000.0
+   },
+   {
+    "variety": "尿素",
+    "symbol": "UR",
+    "netValueChange": -75000000.0
+   },
+   {
+    "variety": "菜油",
+    "symbol": "OI",
+    "netValueChange": 23000000.0
+   },
+   {
+    "variety": "红枣",
+    "symbol": "CJ",
+    "netValueChange": 51000000.0
+   },
+   {
+    "variety": "豆粕",
+    "symbol": "M",
+    "netValueChange": 413000000.0
+   },
+   {
+    "variety": "苯乙烯",
+    "symbol": "EB",
+    "netValueChange": -170000000.0
+   },
+   {
+    "variety": "纸浆",
+    "symbol": "SP",
+    "netValueChange": 89000000.0
+   },
+   {
+    "variety": "烧碱",
+    "symbol": "SH",
+    "netValueChange": -70000000.0
+   },
+   {
+    "variety": "玻璃",
+    "symbol": "FG",
+    "netValueChange": -158000000.0
+   },
+   {
+    "variety": "500中证",
+    "symbol": "",
+    "netValueChange": 575000000.0
+   },
+   {
+    "variety": "生猪",
+    "symbol": "LH",
+    "netValueChange": 437000000.0
+   },
+   {
+    "variety": "纯碱",
+    "symbol": "SA",
+    "netValueChange": -153000000.0
+   },
+   {
+    "variety": "豆油",
+    "symbol": "Y",
+    "netValueChange": 31000000.0
+   },
+   {
+    "variety": "玉米",
+    "symbol": "C",
+    "netValueChange": 389000000.0
+   },
+   {
+    "variety": "碳酸锂",
+    "symbol": "LC",
+    "netValueChange": 146000000.0
+   },
+   {
+    "variety": "二债",
+    "symbol": "",
+    "netValueChange": -1473000000.0
+   },
+   {
+    "variety": "沪铜",
+    "symbol": "CU",
+    "netValueChange": -748000000.0
+   },
+   {
+    "variety": "300沪深",
+    "symbol": "",
+    "netValueChange": 567000000.0
+   },
+   {
+    "variety": "十债",
+    "symbol": "",
+    "netValueChange": -885000000.0
+   },
+   {
+    "variety": "五债",
+    "symbol": "",
+    "netValueChange": -1239000000.0
+   }
+  ],
+  "永安期货": [
+   {
+    "variety": "十债",
+    "symbol": "",
+    "netValueChange": 305000000.0
+   },
+   {
+    "variety": "沪金",
+    "symbol": "AU",
+    "netValueChange": 546000000.0
+   },
+   {
+    "variety": "三十债",
+    "symbol": "",
+    "netValueChange": 125000000.0
+   },
+   {
+    "variety": "沪铜",
+    "symbol": "CU",
+    "netValueChange": -286000000.0
+   },
+   {
+    "variety": "五债",
+    "symbol": "",
+    "netValueChange": -12000000.0
+   },
+   {
+    "variety": "300沪深",
+    "symbol": "",
+    "netValueChange": 16000000.0
+   },
+   {
+    "variety": "沪镍",
+    "symbol": "NI",
+    "netValueChange": 43000000.0
+   },
+   {
+    "variety": "500中证",
+    "symbol": "",
+    "netValueChange": 455999999.99999994
+   },
+   {
+    "variety": "PTA",
+    "symbol": "TA",
+    "netValueChange": 501000000.0
+   },
+   {
+    "variety": "50上证",
+    "symbol": "",
+    "netValueChange": 242000000.0
+   },
+   {
+    "variety": "焦煤",
+    "symbol": "JM",
+    "netValueChange": 46000000.0
+   },
+   {
+    "variety": "豆油",
+    "symbol": "Y",
+    "netValueChange": 56999999.99999999
+   },
+   {
+    "variety": "玻璃",
+    "symbol": "FG",
+    "netValueChange": 178000000.0
+   },
+   {
+    "variety": "菜粕",
+    "symbol": "RM",
+    "netValueChange": 6000000.0
+   },
+   {
+    "variety": "20号胶",
+    "symbol": "NR",
+    "netValueChange": -162000000.0
+   },
+   {
+    "variety": "天然橡胶",
+    "symbol": "",
+    "netValueChange": -231000000.0
+   },
+   {
+    "variety": "乙二醇",
+    "symbol": "EG",
+    "netValueChange": -149000000.0
+   },
+   {
+    "variety": "菜油",
+    "symbol": "OI",
+    "netValueChange": 86000000.0
+   },
+   {
+    "variety": "豆粕",
+    "symbol": "M",
+    "netValueChange": -160000000.0
+   },
+   {
+    "variety": "对二甲苯",
+    "symbol": "PX",
+    "netValueChange": 48000000.0
+   },
+   {
+    "variety": "甲醇",
+    "symbol": "MA",
+    "netValueChange": 426999999.99999994
+   },
+   {
+    "variety": "瓶片",
+    "symbol": "PR",
+    "netValueChange": 96000000.0
+   },
+   {
+    "variety": "苹果",
+    "symbol": "AP",
+    "netValueChange": 12000000.0
+   },
+   {
+    "variety": "花生",
+    "symbol": "PK",
+    "netValueChange": -34000000.0
+   },
+   {
+    "variety": "纯苯",
+    "symbol": "BZ",
+    "netValueChange": 1000000.0
+   },
+   {
+    "variety": "燃料油",
+    "symbol": "",
+    "netValueChange": -14000000.000000002
+   },
+   {
+    "variety": "红枣",
+    "symbol": "CJ",
+    "netValueChange": -6000000.0
+   },
+   {
+    "variety": "沥青",
+    "symbol": "BU",
+    "netValueChange": -110000000.00000001
+   },
+   {
+    "variety": "短纤",
+    "symbol": "PF",
+    "netValueChange": 129000000.0
+   },
+   {
+    "variety": "合成橡胶",
+    "symbol": "BR",
+    "netValueChange": 11000000.0
+   },
+   {
+    "variety": "丙烯",
+    "symbol": "",
+    "netValueChange": 8000000.0
+   },
+   {
+    "variety": "沪银",
+    "symbol": "AG",
+    "netValueChange": -9000000.0
+   },
+   {
+    "variety": "国际铜",
+    "symbol": "BC",
+    "netValueChange": -15000000.0
+   },
+   {
+    "variety": "纸浆",
+    "symbol": "SP",
+    "netValueChange": 74000000.0
+   },
+   {
+    "variety": "苯乙烯",
+    "symbol": "EB",
+    "netValueChange": 225999999.99999997
+   },
+   {
+    "variety": "沪铅",
+    "symbol": "PB",
+    "netValueChange": -60000000.0
+   },
+   {
+    "variety": "淀粉",
+    "symbol": "CS",
+    "netValueChange": -87000000.0
+   },
+   {
+    "variety": "液化气",
+    "symbol": "",
+    "netValueChange": 10000000.0
+   },
+   {
+    "variety": "尿素",
+    "symbol": "UR",
+    "netValueChange": -24000000.0
+   },
+   {
+    "variety": "双胶纸",
+    "symbol": "",
+    "netValueChange": -1000000.0
+   },
+   {
+    "variety": "铝合金",
+    "symbol": "",
+    "netValueChange": 7000000.000000001
+   },
+   {
+    "variety": "鸡蛋",
+    "symbol": "JD",
+    "netValueChange": 12000000.0
+   },
+   {
+    "variety": "不锈钢",
+    "symbol": "SS",
+    "netValueChange": -143000000.0
+   },
+   {
+    "variety": "焦炭",
+    "symbol": "J",
+    "netValueChange": -220000000.00000003
+   },
+   {
+    "variety": "豆一",
+    "symbol": "A",
+    "netValueChange": -56000000.00000001
+   },
+   {
+    "variety": "工业硅",
+    "symbol": "SI",
+    "netValueChange": -52000000.0
+   },
+   {
+    "variety": "棕榈油",
+    "symbol": "P",
+    "netValueChange": 91000000.0
+   },
+   {
+    "variety": "热卷",
+    "symbol": "HC",
+    "netValueChange": 64000000.0
+   },
+   {
+    "variety": "棉纱",
+    "symbol": "CY",
+    "netValueChange": 0.0
+   },
+   {
+    "variety": "豆二",
+    "symbol": "B",
+    "netValueChange": -19000000.0
+   },
+   {
+    "variety": "多晶硅",
+    "symbol": "PS",
+    "netValueChange": 0.0
+   },
+   {
+    "variety": "塑料",
+    "symbol": "L",
+    "netValueChange": -157000000.0
+   },
+   {
+    "variety": "沪锡",
+    "symbol": "SN",
+    "netValueChange": -56999999.99999999
+   },
+   {
+    "variety": "硅铁",
+    "symbol": "SF",
+    "netValueChange": -15000000.0
+   },
+   {
+    "variety": "玉米",
+    "symbol": "C",
+    "netValueChange": -65000000.0
+   },
+   {
+    "variety": "白糖",
+    "symbol": "SR",
+    "netValueChange": 113999999.99999999
+   },
+   {
+    "variety": "1000中证",
+    "symbol": "",
+    "netValueChange": 237000000.0
+   },
+   {
+    "variety": "烧碱",
+    "symbol": "SH",
+    "netValueChange": 170000000.0
+   },
+   {
+    "variety": "低硫油",
+    "symbol": "",
+    "netValueChange": -21000000.0
+   },
+   {
+    "variety": "沪锌",
+    "symbol": "ZN",
+    "netValueChange": -505000000.0
+   },
+   {
+    "variety": "PP",
+    "symbol": "PP",
+    "netValueChange": -144000000.0
+   },
+   {
+    "variety": "PVC",
+    "symbol": "V",
+    "netValueChange": 185000000.0
+   },
+   {
+    "variety": "锰硅",
+    "symbol": "SM",
+    "netValueChange": -7000000.000000001
+   },
+   {
+    "variety": "氧化铝",
+    "symbol": "AO",
+    "netValueChange": 35000000.0
+   },
+   {
+    "variety": "纯碱",
+    "symbol": "SA",
+    "netValueChange": 96000000.0
+   },
+   {
+    "variety": "沪铝",
+    "symbol": "AL",
+    "netValueChange": -18000000.0
+   },
+   {
+    "variety": "螺纹钢",
+    "symbol": "RB",
+    "netValueChange": 265000000.0
+   },
+   {
+    "variety": "铁矿石",
+    "symbol": "I",
+    "netValueChange": 94000000.0
+   },
+   {
+    "variety": "棉花",
+    "symbol": "CF",
+    "netValueChange": -250999999.99999997
+   },
+   {
+    "variety": "二债",
+    "symbol": "",
+    "netValueChange": 111000000.00000001
+   },
+   {
+    "variety": "碳酸锂",
+    "symbol": "LC",
+    "netValueChange": 98000000.0
+   },
+   {
+    "variety": "生猪",
+    "symbol": "LH",
+    "netValueChange": 17000000.0
+   }
+  ],
+  "中财期货": [
+   {
+    "variety": "沪金",
+    "symbol": "AU",
+    "netValueChange": -480000000.0
+   },
+   {
+    "variety": "PVC",
+    "symbol": "V",
+    "netValueChange": -8000000.0
+   },
+   {
+    "variety": "沪银",
+    "symbol": "AG",
+    "netValueChange": 521000000.0
+   },
+   {
+    "variety": "生猪",
+    "symbol": "LH",
+    "netValueChange": 17000000.0
+   },
+   {
+    "variety": "豆油",
+    "symbol": "Y",
+    "netValueChange": -2000000.0
+   },
+   {
+    "variety": "苹果",
+    "symbol": "AP",
+    "netValueChange": -17000000.0
+   },
+   {
+    "variety": "对二甲苯",
+    "symbol": "PX",
+    "netValueChange": 171000000.0
+   },
+   {
+    "variety": "PTA",
+    "symbol": "TA",
+    "netValueChange": 3000000.0
+   },
+   {
+    "variety": "多晶硅",
+    "symbol": "PS",
+    "netValueChange": 30000000.0
+   },
+   {
+    "variety": "铁矿石",
+    "symbol": "I",
+    "netValueChange": -3000000.0
+   },
+   {
+    "variety": "PP",
+    "symbol": "PP",
+    "netValueChange": 14000000.000000002
+   },
+   {
+    "variety": "尿素",
+    "symbol": "UR",
+    "netValueChange": 8000000.0
+   },
+   {
+    "variety": "双胶纸",
+    "symbol": "",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "棕榈油",
+    "symbol": "P",
+    "netValueChange": 2000000.0
+   },
+   {
+    "variety": "纯碱",
+    "symbol": "SA",
+    "netValueChange": 10000000.0
+   },
+   {
+    "variety": "锰硅",
+    "symbol": "SM",
+    "netValueChange": -121000000.0
+   },
+   {
+    "variety": "沪锡",
+    "symbol": "SN",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "短纤",
+    "symbol": "PF",
+    "netValueChange": 43000000.0
+   },
+   {
+    "variety": "烧碱",
+    "symbol": "SH",
+    "netValueChange": 12000000.0
+   },
+   {
+    "variety": "乙二醇",
+    "symbol": "EG",
+    "netValueChange": 150000000.0
+   },
+   {
+    "variety": "天然橡胶",
+    "symbol": "",
+    "netValueChange": -80000000.0
+   },
+   {
+    "variety": "鸡蛋",
+    "symbol": "JD",
+    "netValueChange": -246000000.0
+   },
+   {
+    "variety": "低硫油",
+    "symbol": "",
+    "netValueChange": -2000000.0
+   },
+   {
+    "variety": "塑料",
+    "symbol": "L",
+    "netValueChange": -1000000.0
+   },
+   {
+    "variety": "红枣",
+    "symbol": "CJ",
+    "netValueChange": 33000000.0
+   },
+   {
+    "variety": "燃料油",
+    "symbol": "",
+    "netValueChange": -4000000.0
+   },
+   {
+    "variety": "花生",
+    "symbol": "PK",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "丙烯",
+    "symbol": "",
+    "netValueChange": -1000000.0
+   },
+   {
+    "variety": "豆二",
+    "symbol": "B",
+    "netValueChange": -10000000.0
+   },
+   {
+    "variety": "苯乙烯",
+    "symbol": "EB",
+    "netValueChange": -1000000.0
+   },
+   {
+    "variety": "十债",
+    "symbol": "",
+    "netValueChange": -3000000.0
+   },
+   {
+    "variety": "豆粕",
+    "symbol": "M",
+    "netValueChange": -1000000.0
+   },
+   {
+    "variety": "玉米",
+    "symbol": "C",
+    "netValueChange": -156000000.0
+   },
+   {
+    "variety": "铝合金",
+    "symbol": "",
+    "netValueChange": -28000000.000000004
+   },
+   {
+    "variety": "热卷",
+    "symbol": "HC",
+    "netValueChange": 1000000.0
+   },
+   {
+    "variety": "菜粕",
+    "symbol": "RM",
+    "netValueChange": -76000000.0
+   },
+   {
+    "variety": "焦煤",
+    "symbol": "JM",
+    "netValueChange": -146000000.0
+   },
+   {
+    "variety": "豆一",
+    "symbol": "A",
+    "netValueChange": 0.0
+   },
+   {
+    "variety": "工业硅",
+    "symbol": "SI",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "硅铁",
+    "symbol": "SF",
+    "netValueChange": 82000000.0
+   },
+   {
+    "variety": "菜油",
+    "symbol": "OI",
+    "netValueChange": 4000000.0
+   },
+   {
+    "variety": "沪铜",
+    "symbol": "CU",
+    "netValueChange": -293000000.0
+   }
+  ],
+  "东吴期货": [
+   {
+    "variety": "沪铜",
+    "symbol": "CU",
+    "netValueChange": 138000000.0
+   },
+   {
+    "variety": "沪金",
+    "symbol": "AU",
+    "netValueChange": 363000000.0
+   },
+   {
+    "variety": "沪铝",
+    "symbol": "AL",
+    "netValueChange": 204999999.99999997
+   },
+   {
+    "variety": "焦煤",
+    "symbol": "JM",
+    "netValueChange": -84000000.0
+   },
+   {
+    "variety": "豆粕",
+    "symbol": "M",
+    "netValueChange": -14000000.000000002
+   },
+   {
+    "variety": "天然橡胶",
+    "symbol": "",
+    "netValueChange": -152000000.0
+   },
+   {
+    "variety": "棕榈油",
+    "symbol": "P",
+    "netValueChange": -90000000.0
+   },
+   {
+    "variety": "豆油",
+    "symbol": "Y",
+    "netValueChange": -41000000.0
+   },
+   {
+    "variety": "氧化铝",
+    "symbol": "AO",
+    "netValueChange": 43000000.0
+   },
+   {
+    "variety": "白糖",
+    "symbol": "SR",
+    "netValueChange": -24000000.0
+   },
+   {
+    "variety": "沪锌",
+    "symbol": "ZN",
+    "netValueChange": 2000000.0
+   },
+   {
+    "variety": "20号胶",
+    "symbol": "NR",
+    "netValueChange": -94000000.0
+   },
+   {
+    "variety": "螺纹钢",
+    "symbol": "RB",
+    "netValueChange": -28999999.999999996
+   },
+   {
+    "variety": "鸡蛋",
+    "symbol": "JD",
+    "netValueChange": -34000000.0
+   },
+   {
+    "variety": "豆一",
+    "symbol": "A",
+    "netValueChange": 131000000.0
+   },
+   {
+    "variety": "焦炭",
+    "symbol": "J",
+    "netValueChange": -132000000.0
+   },
+   {
+    "variety": "不锈钢",
+    "symbol": "SS",
+    "netValueChange": 24000000.0
+   },
+   {
+    "variety": "锰硅",
+    "symbol": "SM",
+    "netValueChange": 12000000.0
+   },
+   {
+    "variety": "沪铅",
+    "symbol": "PB",
+    "netValueChange": 2000000.0
+   },
+   {
+    "variety": "菜粕",
+    "symbol": "RM",
+    "netValueChange": -4000000.0
+   },
+   {
+    "variety": "红枣",
+    "symbol": "CJ",
+    "netValueChange": 6000000.0
+   },
+   {
+    "variety": "丙烯",
+    "symbol": "",
+    "netValueChange": 73000000.0
+   },
+   {
+    "variety": "花生",
+    "symbol": "PK",
+    "netValueChange": -31000000.0
+   },
+   {
+    "variety": "棉纱",
+    "symbol": "CY",
+    "netValueChange": 8000000.0
+   },
+   {
+    "variety": "瓶片",
+    "symbol": "PR",
+    "netValueChange": 4000000.0
+   },
+   {
+    "variety": "低硫油",
+    "symbol": "",
+    "netValueChange": 1000000.0
+   },
+   {
+    "variety": "铝合金",
+    "symbol": "",
+    "netValueChange": -7000000.000000001
+   },
+   {
+    "variety": "国际铜",
+    "symbol": "BC",
+    "netValueChange": -6000000.0
+   },
+   {
+    "variety": "双胶纸",
+    "symbol": "",
+    "netValueChange": -0.0
+   },
+   {
+    "variety": "合成橡胶",
+    "symbol": "BR",
+    "netValueChange": -40000000.0
+   },
+   {
+    "variety": "玻璃",
+    "symbol": "FG",
+    "netValueChange": -14000000.000000002
+   },
+   {
+    "variety": "尿素",
+    "symbol": "UR",
+    "netValueChange": 0.0
+   },
+   {
+    "variety": "短纤",
+    "symbol": "PF",
+    "netValueChange": -3000000.0
+   },
+   {
+    "variety": "热卷",
+    "symbol": "HC",
+    "netValueChange": -4000000.0
+   },
+   {
+    "variety": "硅铁",
+    "symbol": "SF",
+    "netValueChange": 20000000.0
+   },
+   {
+    "variety": "沥青",
+    "symbol": "BU",
+    "netValueChange": 38000000.0
+   },
+   {
+    "variety": "50上证",
+    "symbol": "",
+    "netValueChange": -554000000.0
+   },
+   {
+    "variety": "淀粉",
+    "symbol": "CS",
+    "netValueChange": -55000000.00000001
+   },
+   {
+    "variety": "豆二",
+    "symbol": "B",
+    "netValueChange": 1000000.0
+   },
+   {
+    "variety": "苯乙烯",
+    "symbol": "EB",
+    "netValueChange": -14000000.000000002
+   },
+   {
+    "variety": "多晶硅",
+    "symbol": "PS",
+    "netValueChange": -25000000.0
+   },
+   {
+    "variety": "苹果",
+    "symbol": "AP",
+    "netValueChange": -28999999.999999996
+   },
+   {
+    "variety": "十债",
+    "symbol": "",
+    "netValueChange": -16000000.0
+   },
+   {
+    "variety": "对二甲苯",
+    "symbol": "PX",
+    "netValueChange": -53000000.0
+   },
+   {
+    "variety": "甲醇",
+    "symbol": "MA",
+    "netValueChange": -175000000.0
+   },
+   {
+    "variety": "三十债",
+    "symbol": "",
+    "netValueChange": -1000000.0
+   },
+   {
+    "variety": "铁矿石",
+    "symbol": "I",
+    "netValueChange": -659000000.0
+   },
+   {
+    "variety": "菜油",
+    "symbol": "OI",
+    "netValueChange": -4000000.0
+   },
+   {
+    "variety": "纯碱",
+    "symbol": "SA",
+    "netValueChange": -23000000.0
+   },
+   {
+    "variety": "燃料油",
+    "symbol": "",
+    "netValueChange": -106000000.0
+   },
+   {
+    "variety": "烧碱",
+    "symbol": "SH",
+    "netValueChange": -45000000.0
+   },
+   {
+    "variety": "液化气",
+    "symbol": "",
+    "netValueChange": -206999999.99999997
+   },
+   {
+    "variety": "乙二醇",
+    "symbol": "EG",
+    "netValueChange": -51000000.0
+   },
+   {
+    "variety": "玉米",
+    "symbol": "C",
+    "netValueChange": -14000000.000000002
+   },
+   {
+    "variety": "沪镍",
+    "symbol": "NI",
+    "netValueChange": -75000000.0
+   },
+   {
+    "variety": "塑料",
+    "symbol": "L",
+    "netValueChange": -91000000.0
+   },
+   {
+    "variety": "PVC",
+    "symbol": "V",
+    "netValueChange": -169000000.0
+   },
+   {
+    "variety": "PP",
+    "symbol": "PP",
+    "netValueChange": -31000000.0
+   },
+   {
+    "variety": "300沪深",
+    "symbol": "",
+    "netValueChange": -87000000.0
+   },
+   {
+    "variety": "沪锡",
+    "symbol": "SN",
+    "netValueChange": 45000000.0
+   },
+   {
+    "variety": "棉花",
+    "symbol": "CF",
+    "netValueChange": 66000000.0
+   },
+   {
+    "variety": "碳酸锂",
+    "symbol": "LC",
+    "netValueChange": -5000000.0
+   },
+   {
+    "variety": "生猪",
+    "symbol": "LH",
+    "netValueChange": -377000000.0
+   },
+   {
+    "variety": "PTA",
+    "symbol": "TA",
+    "netValueChange": -83000000.0
+   }
+  ]
+ }
+}

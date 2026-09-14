@@ -1,0 +1,69 @@
+{
+  "reportDate": "20260914",
+  "items": [
+    {
+      "symbol": "AG",
+      "variety": "沪银2610",
+      "contract": "ag2610",
+      "market": 113,
+      "main_list_close": 15494.0,
+      "main_list_change_pct": -0.98,
+      "reportDate": "20260914",
+      "status": "DAILY_FETCH_FAILED",
+      "error": "HTTPError"
+    },
+    {
+      "symbol": "JM",
+      "variety": "焦煤",
+      "contract": "JM2701",
+      "market": 0,
+      "reportDate": "20260914",
+      "status": "DAILY_FETCH_FAILED",
+      "error": "HTTPError"
+    },
+    {
+      "symbol": "FU",
+      "variety": "燃油2611",
+      "contract": "fu2611",
+      "market": 113,
+      "main_list_close": 4392.0,
+      "main_list_change_pct": 2.33,
+      "reportDate": "20260914",
+      "status": "DAILY_FETCH_FAILED",
+      "error": "HTTPError"
+    },
+    {
+      "symbol": "LH",
+      "variety": "生猪2611",
+      "contract": "lh2611",
+      "market": 114,
+      "main_list_close": 11475.0,
+      "main_list_change_pct": -0.17,
+      "reportDate": "20260914",
+      "status": "DAILY_FETCH_FAILED",
+      "error": "HTTPError"
+    },
+    {
+      "symbol": "LC",
+      "variety": "碳酸锂2701",
+      "contract": "lc2701",
+      "market": 225,
+      "main_list_close": 132340.0,
+      "main_list_change_pct": -1.21,
+      "reportDate": "20260914",
+      "status": "DAILY_FETCH_FAILED",
+      "error": "HTTPError"
+    },
+    {
+      "symbol": "JD",
+      "variety": "鸡蛋2611",
+      "contract": "jd2611",
+      "market": 114,
+      "main_list_close": 3854.0,
+      "main_list_change_pct": 0.97,
+      "reportDate": "20260914",
+      "status": "DAILY_FETCH_FAILED",
+      "error": "HTTPError"
+    }
+  ]
+}
