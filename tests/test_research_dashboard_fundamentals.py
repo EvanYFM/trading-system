@@ -293,13 +293,29 @@ class ResearchDashboardFundamentalTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as error:
             dashboard.validate_seat_evidence(snapshot, rows, "20260831")
         self.assertIn("source rows missing: I", str(error.exception))
-        self.assertIn("net-long seats missing: I", str(error.exception))
         self.assertIn("net-short seats missing: JM", str(error.exception))
+        # 源行缺失的品种只报一次，不再重复计入净多/净空缺失（2026-09-15 校验器收敛）
 
         snapshot["instruments"][0]["brokerRanking"]["netShort"] = [{"broker": "丙"}]
         snapshot["instruments"][1]["brokerRanking"]["netLong"] = [{"broker": "丁"}]
         rows.append({"symbol": "I", "contract": "i2701", "broker": "丁"})
         dashboard.validate_seat_evidence(snapshot, rows, "20260831")
+
+    def test_seat_evidence_allows_placeholder_board(self):
+        """整板占位（交易所未公布排名，全部行 0 持仓+非零变化）应放行并留空排行。"""
+        snapshot = {"instruments": [{
+            "symbol": "BZ",
+            "brokerRanking": {"netLong": [], "netShort": []},
+        }, {
+            "symbol": "JM",
+            "brokerRanking": {"netLong": [{"broker": "甲"}], "netShort": [{"broker": "乙"}]},
+        }]}
+        rows = [
+            {"symbol": "BZ", "contract": "bz2610", "broker": "国泰君安", "long_pos": "0", "short_pos": "0", "long_chg": "-4089", "short_chg": "-5090"},
+            {"symbol": "BZ", "contract": "bz2610", "broker": "广发期货", "long_pos": "0", "short_pos": "0", "long_chg": "-2095", "short_chg": "-2078"},
+            {"symbol": "JM", "contract": "jm2701", "broker": "甲", "long_pos": "100", "short_pos": "50", "long_chg": "10", "short_chg": "-5"},
+        ]
+        dashboard.validate_seat_evidence(snapshot, rows, "20260915")
 
 
 if __name__ == "__main__":

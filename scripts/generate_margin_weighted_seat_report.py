@@ -266,6 +266,25 @@ def fetch_position_rows() -> tuple[pd.DataFrame, pd.DataFrame, str]:
     return pd.DataFrame(rows), pd.DataFrame(status_rows), "实时抓取 broker/position"
 
 
+def drop_placeholder_seat_boards(df: pd.DataFrame) -> pd.DataFrame:
+    """整板占位识别（与 generate_institutional_seat_report 同一判据，2026-09-15 bz2610 案例）：
+
+    交易所停止公布某合约前 20 席位排名时，qhkch 渲染为「绝对持仓全 0 + 变化量 =
+    昨日持仓取负」的整板占位数据；不剔除会经保证金放大伪造巨额资金流信号。
+    """
+    if df.empty:
+        return df
+    pos_zero = (df["long_pos"].fillna(0) == 0) & (df["short_pos"].fillna(0) == 0)
+    chg_nonzero = (df["long_chg"].fillna(0) != 0) | (df["short_chg"].fillna(0) != 0)
+    placeholder_row = pos_zero & chg_nonzero
+    all_zero_pos = pos_zero.groupby(df["symbol"]).transform("all")
+    placeholder_symbol = placeholder_row.groupby(df["symbol"]).transform("any") & all_zero_pos
+    dropped = sorted(df.loc[placeholder_symbol, "symbol"].unique())
+    if dropped:
+        print(f"[warn] 席位排名未公布（整板占位），剔除品种: {','.join(dropped)}")
+    return df.loc[~placeholder_symbol].copy()
+
+
 def add_flow_and_amounts(rows: pd.DataFrame, margin_ref: pd.DataFrame) -> pd.DataFrame:
     if rows.empty:
         return rows
@@ -1381,6 +1400,7 @@ def main() -> None:
     margin_ref, margin_status = fetch_margin_reference()
     trend_temperature, trend_status = load_trend_temperature()
     raw_rows, fetch_status, position_source = fetch_position_rows()
+    raw_rows = drop_placeholder_seat_boards(raw_rows)
     raw_symbols = raw_rows.get("symbol", pd.Series(dtype=str)).astype(str).str.upper()
     index_rows = raw_rows[raw_symbols.isin(INDEX_FUTURE_SYMBOLS)].copy()
     rows = BASE.filter_commodity_rows(raw_rows)

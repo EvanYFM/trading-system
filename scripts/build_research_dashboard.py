@@ -667,18 +667,43 @@ def validate_seat_evidence(
         for row in position_rows
         if row.get("symbol") and row.get("contract") and row.get("broker")
     }
+    # 整板占位识别（2026-09-15 bz2610 案例）：证据 CSV 中某品种全部行绝对持仓为 0
+    # 且变化量非零 = 交易所未公布该合约席位排名，排行留空属合法状态，不算抓取失败。
+    rows_by_symbol: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for row in position_rows:
+        sym = row.get("symbol", "").upper()
+        if sym:
+            rows_by_symbol[sym].append(row)
+    placeholder_symbols = {
+        sym
+        for sym, rows in rows_by_symbol.items()
+        if rows
+        and all(number(r.get("long_pos")) == 0 and number(r.get("short_pos")) == 0 for r in rows)
+        and any(number(r.get("long_chg")) != 0 or number(r.get("short_chg")) != 0 for r in rows)
+    }
     missing_source = []
     missing_long = []
     missing_short = []
+    empty_board = []
     for item in instruments if isinstance(instruments, list) else []:
         symbol = str(item.get("symbol", "")).upper()
         ranking = item.get("brokerRanking") or {}
         if symbol not in source_symbols:
-            missing_source.append(symbol)
-        if not ranking.get("netLong"):
-            missing_long.append(symbol)
-        if not ranking.get("netShort"):
-            missing_short.append(symbol)
+            if symbol in placeholder_symbols:
+                empty_board.append(symbol)
+            else:
+                missing_source.append(symbol)
+            continue
+        if not ranking.get("netLong") or not ranking.get("netShort"):
+            if symbol in placeholder_symbols:
+                empty_board.append(symbol)
+            else:
+                if not ranking.get("netLong"):
+                    missing_long.append(symbol)
+                if not ranking.get("netShort"):
+                    missing_short.append(symbol)
+    if empty_board:
+        print(f"[warn] 席位排名未公布（整板占位），排行留空: {','.join(sorted(set(empty_board)))}")
     if missing_source or missing_long or missing_short:
         details = []
         if missing_source:

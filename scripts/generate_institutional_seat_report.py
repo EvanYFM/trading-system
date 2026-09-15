@@ -138,6 +138,28 @@ def fetch_rows() -> tuple[pd.DataFrame, pd.DataFrame]:
     return pd.DataFrame(rows), pd.DataFrame(status)
 
 
+def drop_placeholder_seat_boards(df: pd.DataFrame) -> pd.DataFrame:
+    """整板占位识别（2026-09-15 bz2610 案例）：
+
+    交易所对临近交割/低活跃合约可能停止公布前 20 席位排名，qhkch 会把整板渲染成
+    「绝对持仓全 0 + 变化量 = 昨日持仓取负」的占位数据。判据：某品种全部行
+    long_pos=0 且 short_pos=0，且至少一行变化量非零。若不剔除，变化量经保证金
+    放大会伪造出巨额资金流信号（例：国泰君安纯苯 +4996 万，实际排名未公布）。
+    真实的个别券商清仓（板内其余席位仍有真实持仓）不受影响——那是混合板。
+    """
+    if df.empty:
+        return df
+    pos_zero = (df["long_pos"].fillna(0) == 0) & (df["short_pos"].fillna(0) == 0)
+    chg_nonzero = (df["long_chg"].fillna(0) != 0) | (df["short_chg"].fillna(0) != 0)
+    placeholder_row = pos_zero & chg_nonzero
+    all_zero_pos = pos_zero.groupby(df["symbol"]).transform("all")
+    placeholder_symbol = placeholder_row.groupby(df["symbol"]).transform("any") & all_zero_pos
+    dropped = sorted(df.loc[placeholder_symbol, "symbol"].unique())
+    if dropped:
+        print(f"[warn] 席位排名未公布（整板占位），剔除品种: {','.join(dropped)}")
+    return df.loc[~placeholder_symbol].copy()
+
+
 def add_flow_columns(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
@@ -873,6 +895,7 @@ def main() -> None:
     raw_rows, fetch_status = fetch_rows()
     raw_rows.to_csv(DATA_DIR / "contract_rows_all.csv", index=False, encoding="utf-8-sig")
     rows = BASE.filter_commodity_rows(raw_rows)
+    rows = drop_placeholder_seat_boards(rows)
     rows = add_flow_columns(rows)
 
     try:
