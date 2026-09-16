@@ -30,3 +30,11 @@ Pages强制门禁待管理员激活：Source改GitHub Actions，仓库变量PAGE
 - 影响：BZ 今日整卡缺席（58/62，行情数据本身完整），qhkch 主力切至 bz2611 且排名恢复后次日自动回归 59/63。
 - 技术面 6/6 OK（昨日 0/6 反转）；三重共振 16。
 - 残留待用户确认：源码仓根目录 `2026-09-03.md`、`tmp_captcha.svg`、`scripts/qhkch_login.py`、`scripts/qhkch_step1.js`、`scripts/qhkch_step2.js`（均为可删中间产物）。
+
+## 2026-09-16 执行记录（WorkBuddy）
+
+- 全流程发布：58 商品/62 CTA、行情 58/58（新浪+AKShare 双源）、保证金 58/58、seatFlow 8/8、技术面 6/6（连续两日正常）、50 unittest 全过、check_public_artifacts 60 dates latest 20260916。私有仓 `d741faf`、公开仓 `4c52e39`。
+- 无用户同花顺截图：ths_main_quotes 缺失，build 按 read_csv 空容忍处理（ths_markets 空）；补截图后可 REBUILD_SNAPSHOT=1 重建同日。
+- Cookie 再次过期（会话有效期约 1 天，昨日 21:58 登录、今日 20:00 失效）。`qhkch_browser_login.js` 第二次运行一次通过（读验证码 88389），8/8 席位恢复。**日更流程建议：跑 seat_flow 前先探测 VIP 页，失效即自动登录续期，避免 7/8 失败重跑。**
+- BZ 连续第二日缺席（bz2610 排名未公布，今日 qhkch 持仓板 0 行、机构 0 行且无占位警告=整板消失）；行情侧 bz0 主力 9118/OI 47958 完整。排名恢复后自动回归 59/63。
+- AKShare 今日 58/58（跟随席位宇宙口径，昨日发布为 59/59 属占位板剔除前的旧口径）。
