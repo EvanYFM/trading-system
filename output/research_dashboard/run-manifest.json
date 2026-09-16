@@ -1,10 +1,11 @@
 {
   "schemaVersion": 1,
-  "runId": "20260915-20260915T221757+0800",
-  "generatedAt": "2026-09-15T22:17:57+08:00",
-  "latestDate": "20260915",
-  "snapshotCount": 59,
+  "runId": "20260916-20260916T200236+0800",
+  "generatedAt": "2026-09-16T20:02:36+08:00",
+  "latestDate": "20260916",
+  "snapshotCount": 60,
   "snapshotDates": [
+    "20260916",
     "20260915",
     "20260914",
     "20260911",
@@ -67,10 +68,10 @@
   ],
   "sourceFiles": {
     "trendSourceFile": "",
-    "quoteSourceFile": "sina_quhe_main_quotes_20260915.csv",
-    "thsSourceFile": "ths_main_quotes_20260915.csv",
-    "basisSourceFile": "futures_basis_history_20260915.csv",
-    "warehouseSourceFile": "eastmoney_warehouse_receipts_20260915.csv",
+    "quoteSourceFile": "sina_quhe_main_quotes_20260916.csv",
+    "thsSourceFile": "",
+    "basisSourceFile": "futures_basis_history_20260916.csv",
+    "warehouseSourceFile": "eastmoney_warehouse_receipts_20260916.csv",
     "mysteelFundamentalSourceFile": ""
   },
   "outputs": [
