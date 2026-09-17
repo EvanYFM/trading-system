@@ -35,6 +35,9 @@ SECTOR_OVERRIDES = {
 }
 ANALYSIS_SECTORS = {"贵金属", "有色金属", "家人品种", "黑色系", "油化工", "谷物饲料", "油脂油料", "农副软商"}
 WATCHLIST_SYMBOLS = {"AU", "AG", "SN", "LC", "FU", "JM", "I", "FG", "SA", "AO", "SH", "M", "JD", "LH", "P", "RU"}
+# 2026-09-17 用户确认：油化工特殊品种，无席位持仓数据（奇货可查不提供），
+# 但补充行情/基差/仓单等其他信息；brokerRanking 与 marketFlow 留空。
+QUOTE_ONLY_VARIETIES = {"SC": "原油", "EC": "欧线集运"}
 ACTIVE_TEMPERATURES = {"温", "热", "沸", "凉", "寒", "冻"}
 BEIJING = ZoneInfo("Asia/Shanghai")
 
@@ -687,6 +690,8 @@ def validate_seat_evidence(
     empty_board = []
     for item in instruments if isinstance(instruments, list) else []:
         symbol = str(item.get("symbol", "")).upper()
+        if symbol in QUOTE_ONLY_VARIETIES:
+            continue  # 无席位特殊品种（SC/EC），排行留空属预期状态
         ranking = item.get("brokerRanking") or {}
         if symbol not in source_symbols:
             if symbol in placeholder_symbols:
@@ -876,6 +881,33 @@ def build_snapshot(report_date: str) -> dict[str, object]:
                     if symbol in wuxing_results
                     else None
                 ),
+            )
+        )
+
+    # 无席位特殊品种（SC/EC）：行情等补充信息照常，席位与资金流留空。
+    covered_symbols = {str(item["symbol"]) for item in instruments}
+    for symbol, variety in QUOTE_ONLY_VARIETIES.items():
+        if symbol in covered_symbols:
+            continue
+        # 直接取该品种唯一 THS 行（无席位品种不走 margin/quote 主力合约链）
+        ths_market = next(
+            (mkt for (mkt_symbol, _), mkt in ths_markets.items() if mkt_symbol == symbol),
+            None,
+        )
+        instruments.append(
+            build_instrument(
+                {"symbol": symbol, "variety": variety, "sector": "油化工", "signal_dir": "中性"},
+                {},
+                trends.get(symbol),
+                ths_market["quote"] if ths_market else quotes.get(symbol),
+                ths_market["marketFlow"] if ths_market else None,
+                None,
+                technicals.get(symbol),
+                basis_by_symbol.get(symbol),
+                warehouse_by_symbol.get(symbol),
+                source_plans.get(symbol),
+                mysteel_facts.get(symbol),
+                None,
             )
         )
 
