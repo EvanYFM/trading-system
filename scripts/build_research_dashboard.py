@@ -28,6 +28,8 @@ DATE_RE = re.compile(r"(\d{8})$")
 EXCLUDED_SYMBOLS = {
     "IC", "IF", "IH", "IM", "T", "TF", "TL", "TS", "CS",
     "AD", "PL", "RR", "CY", "OP", "RS",
+    # 2026-09-17 用户确认取消纳入、不再观察：短纤/瓶片/国际铜
+    "PF", "PR", "BC",
 }
 SECTOR_OVERRIDES = {
     "LU": "油化工", "PR": "油化工", "NR": "农副软商",
