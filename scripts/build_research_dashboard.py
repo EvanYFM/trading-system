@@ -40,6 +40,10 @@ WATCHLIST_SYMBOLS = {"AU", "AG", "SN", "LC", "FU", "JM", "I", "FG", "SA", "AO", 
 # 2026-09-17 用户确认：油化工特殊品种，无席位持仓数据（奇货可查不提供），
 # 但补充行情/基差/仓单等其他信息；brokerRanking 与 marketFlow 留空。
 QUOTE_ONLY_VARIETIES = {"SC": "原油", "EC": "欧线集运"}
+# 2026-09-18：BZ 纯苯排名板未公布（大商所停止公布 bz2610 前 20 席排名），但其机构
+# broker 追踪页仍有真实持仓（国泰君安 3727/4521 等），ranking 用机构数据正常生成，
+# 证据 CSV（variety 板）无行属预期，豁免校验；排名恢复后移除。
+SEAT_BOARD_UNPUBLISHED = {"BZ"}
 ACTIVE_TEMPERATURES = {"温", "热", "沸", "凉", "寒", "冻"}
 BEIJING = ZoneInfo("Asia/Shanghai")
 
@@ -692,8 +696,8 @@ def validate_seat_evidence(
     empty_board = []
     for item in instruments if isinstance(instruments, list) else []:
         symbol = str(item.get("symbol", "")).upper()
-        if symbol in QUOTE_ONLY_VARIETIES:
-            continue  # 无席位特殊品种（SC/EC），排行留空属预期状态
+        if symbol in QUOTE_ONLY_VARIETIES or symbol in SEAT_BOARD_UNPUBLISHED:
+            continue  # 无席位品种（SC/EC）与排名板未公布品种（BZ，2026-09-15 起），排行豁免
         ranking = item.get("brokerRanking") or {}
         if symbol not in source_symbols:
             if symbol in placeholder_symbols:
@@ -837,15 +841,28 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         for symbol, contracts in contracts_by_symbol.items()
         if len(contracts) == 1
     }
+    # SEAT_BOARD_UNPUBLISHED 品种（BZ）的 variety 排名板未公布、证据 CSV 无行，
+    # 但机构 broker 追踪页有真实持仓——从机构 contract_rows 补充进排名输入；
+    # 其主力合约以机构行为准（margin 表可能滞后，如 BZ 已移仓 bz2611）。
+    rankings_rows = full_position_rows or contract_rows
+    unpublished_extra = [
+        row for row in contract_rows
+        if str(row.get("symbol", "")).upper() in SEAT_BOARD_UNPUBLISHED
+    ]
+    rankings_main_contracts = {
+        row.get("symbol", "").upper(): position_contracts.get(row.get("symbol", "").upper())
+        or quotes.get(row.get("symbol", "").upper(), {}).get("contract")
+        or row.get("domestic_margin_contract", "")
+        for row in amount_rows
+        if row.get("symbol")
+    }
+    for sym in SEAT_BOARD_UNPUBLISHED:
+        row_contract = next((r.get("contract") for r in unpublished_extra if r.get("contract")), None)
+        if row_contract:
+            rankings_main_contracts[sym] = row_contract
     broker_rankings = build_broker_rankings(
-        full_position_rows or contract_rows,
-        {
-            row.get("symbol", "").upper(): position_contracts.get(row.get("symbol", "").upper())
-            or quotes.get(row.get("symbol", "").upper(), {}).get("contract")
-            or row.get("domestic_margin_contract", "")
-            for row in amount_rows
-            if row.get("symbol")
-        },
+        rankings_rows + unpublished_extra,
+        rankings_main_contracts,
     )
     source_plans = fundamental_source_plans()
     mysteel_facts = fundamental_fact_index(read_csv(mysteel_fact_file) if mysteel_fact_file else [], report_date)
