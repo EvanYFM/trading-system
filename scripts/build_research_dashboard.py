@@ -138,6 +138,14 @@ def latest_dated_file(pattern: str, report_date: str) -> Path | None:
     return max(candidates, default=("", None), key=lambda item: item[0])[1]
 
 
+def load_position_rows(report_date: str) -> list[dict[str, str]]:
+    """席位持仓行：优先通达信排行（2026-09-22 迁移），回退 qhkch 经纪商页。"""
+    tdx_path = ROOT / "data" / f"tdx_main_position_rows_{report_date}.csv"
+    if tdx_path.exists():
+        return read_csv(tdx_path)
+    return read_csv(ROOT / "data" / f"qhkch_main_position_rows_{report_date}.csv")
+
+
 def number(value: object) -> float:
     try:
         return float(value or 0)
@@ -808,7 +816,9 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     trend_file = current_trend_file if current_trend_file.exists() else fallback_trend_file
     trend_rows = read_csv(trend_file) if trend_file else read_csv(amount_dir / "trend_temperature_used.csv")
     trends = trend_index(trend_rows, report_date)
-    current_quote_file = ROOT / "data" / f"sina_quhe_main_quotes_{report_date}.csv"
+    current_quote_file = ROOT / "data" / f"tdx_main_quotes_{report_date}.csv"
+    if not current_quote_file.exists():
+        current_quote_file = ROOT / "data" / f"sina_quhe_main_quotes_{report_date}.csv"
     legacy_quote_file = ROOT / "data" / f"eastmoney_main_quotes_{report_date}.csv"
     quote_file = current_quote_file if current_quote_file.exists() else legacy_quote_file if legacy_quote_file.exists() else None
     quotes = quote_index(read_csv(quote_file) if quote_file else [], report_date)
@@ -829,7 +839,7 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     index_quotes = index_quote_history(read_csv(index_quote_file) if index_quote_file else [], report_date)
     contract_rows = read_csv(institutional_dir / "contract_rows.csv")
     broker_groups = {row.get("broker", ""): row.get("group", "") for row in contract_rows if row.get("broker")}
-    full_position_rows = read_csv(ROOT / "data" / f"qhkch_main_position_rows_{report_date}.csv")
+    full_position_rows = load_position_rows(report_date)
     for row in full_position_rows:
         row["group"] = broker_groups.get(row.get("broker", ""), "内资")
     contracts_by_symbol: dict[str, set[str]] = defaultdict(set)
@@ -1037,7 +1047,7 @@ def main() -> None:
     generated_snapshots = {target_date: build_snapshot(target_date)}
     validate_seat_evidence(
         generated_snapshots[target_date],
-        read_csv(ROOT / "data" / f"qhkch_main_position_rows_{target_date}.csv"),
+        load_position_rows(target_date),
         target_date,
     )
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)

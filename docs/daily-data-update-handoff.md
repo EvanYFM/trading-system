@@ -85,3 +85,71 @@ Pages强制门禁待管理员激活：Source改GitHub Actions，仓库变量PAGE
 - **周一延迟数据日特征（两条）**：① AKShare 新浪日线收盘后更新慢，首跑 31/59、半小时后重试 36/59，仍缺 23 品种（宇宙行 return_10d/20d/30d/monthly 与交叉校验缺失，close/chg 由新浪 59/59 兜底不受影响）；晚间日线齐全后可 `REPORT_DATE=20260921 REBUILD_SNAPSHOT=1` 重建补全。② qhkch 概览日度数据仍为上周五（20260918），SC/EC 行情改用 AKShare futures_zh_daily_sina 直取（sc2611 722.5 -0.76%、ec2610 2197.0 +1.13%）。
 - BZ SEAT_BOARD_UNPUBLISHED 路径复用成功（netShort 国泰君安领衔）。PF/PR/BC 剔除规则持续生效。
 - Cookie 第 5 次过期续期一次通过（65469）。
+
+
+## 数据源迁移：通达信 + 同花顺 iFinD（2026-09-22 用户确认"能切换的全部切通达信，两步一起做"）
+
+### 迁移范围
+1. **行情**：tdx_futures_quotes（整市场列表 setDomain=28/29/30/47/66，subCode=""，wantNum=500）
+   替代 qhkch 概览 + AKShare/新浪日线。Agent 在会话中调用后将原始返回落盘
+   `data/tdx_raw/futures_quotes_<date>.json`（domains 按市场分组），再跑转换器。
+2. **席位**：tdx_futures_deep_info（query="<SYM> <date> 持仓排行"，逐品种）
+   替代 qhkch 经纪商页 + fetch_seat_flow.py。原始返回落盘
+   `data/tdx_raw/seat_rankings/<SYM>_<date>.json`。qhkch 浏览器登录链路（qhkch_browser_login.js、
+   cookie 轮询）退役——不再有 24 小时过期问题。
+3. **区间涨幅（原同花顺截图列）**：主力日线从 tdx_kline 落盘 `data/tdx_raw/kline/<SYM>_<date>.json`
+   （约 60 根日线），转换器算 return_10d/20d/30d/monthly_return。备选：iFinD 主连日频序列。
+4. **期权因子（原 OpenVLab 截图）**：iFinD get_security_indicators 拉 ATM 期权 call/put 隐波
+   60 日序列 + 标的收盘序列，落盘 `data/ifind_raw/option_iv/<SYM>_<date>.json`（call/put/underlying
+   三键），转换器算 implied_vol/realized_vol/skew/iv_percentile/skew_percentile，输出与
+   openvlab_option_factors_<date>.csv 同名兼容——load_option_rows 零改动。该维度此前从未成功入库，
+   属净增益。
+
+### 新每日流程（替代 qhkch cookie 链路）
+```
+1. Agent 调 tdx_futures_quotes ×5（整市场）→ data/tdx_raw/futures_quotes_<date>.json
+2. Agent 调 tdx_futures_deep_info ×58（逐品种持仓排行）→ data/tdx_raw/seat_rankings/
+3. （可选增强）tdx_kline 主力日线 ×N → data/tdx_raw/kline/；iFinD 期权 IV → data/ifind_raw/option_iv/
+4. REPORT_DATE=<date> python scripts/fetch_tdx_market_quotes.py
+   → data/tdx_main_quotes_<date>.csv（sina_quhe 兼容，build 优先级 tdx>sina>eastmoney）
+   → data/ths_main_quotes_<date>.csv（marketFlow 行，含 return_*）
+5. REPORT_DATE=<date> python scripts/fetch_tdx_seat_rankings.py
+   → data/tdx_main_position_rows_<date>.csv（qhkch 兼容）
+   → data/seat_flow_amount_<date>.json（schema 一致；金额=净变化手数×margin_reference名义价值）
+6. SEAT_ROWS_SOURCE=tdx REPORT_DATE=<date> python scripts/generate_institutional_seat_report.py
+7. 保证金加权报告照旧（自动复用机构报告 contract_rows_all.csv）
+8. REPORT_DATE=<date> python scripts/build_research_dashboard.py（持仓行优先 tdx，回退 qhkch）
+9. 验证 + 双仓发布 + Pages 校验（不变）
+```
+转换器逻辑已用 2026-09-21 真实数据 fixture 端到端验证（tests/verify_tdx_converters.py，
+可随时重跑）；50 项单测全过。
+
+### 口径差异声明（相对 qhkch）
+- **tdx 只有交易所前 20 排行**：榜外经纪商无数据（qhkch 经纪商页有全量）。关注名单头部
+  （国泰君安/永安/东证/中信/高盛/瑞银/摩根等）基本常驻前 20；尾部小所（中财/东吴/大地/宝城等）
+  可能缺行——seat_flow 输出的 failures 数组会如实列出，不补数。
+- **capital_flow（同花顺"资金流向"列）无直接等价指标**：留空。市场维度资金流信号由
+  open_interest_change 体现，席位维度由 seat_flow 保证金加权覆盖。
+- **skew 口径 = ATM call IV − ATM put IV**（平值偏度）：若与 OpenVLab 截图历史口径符号相反，
+  首次对比时校验一次并在此更新。
+- **涨跌幅口径 = 相对昨结算**（tdx 与新浪/qhkch 同口径），转换器做双向推导校验
+  （validation_status=TDX_SETTLE_AGREES/DIFFERS）。
+- 历史数据不回溯；自首次 tdx 数据日起生效。
+
+### THS/OpenVLab 截图字段替代结论（2026-09-22 核验）
+| 截图字段 | 替代来源 | 状态 |
+|---|---|---|
+| 收盘/涨跌幅/持仓/仓差/量/额 | tdx_futures_quotes | ✅ 已验证 |
+| return_10d/20d/30d/monthly | tdx_kline 主力日线（备选 iFinD 主连） | ✅ 逻辑验证 |
+| OI 变化% | 持仓/仓差计算 | ✅ |
+| capital_flow | 无（留空） | ❌ 无来源 |
+| OpenVLab 隐波/偏度/分位 | iFinD 期权 IV 序列 | ✅ 已验证（RB2610P3100 序列 60 日） |
+| 成交量榜（955001） | tdx 排行含 | ✅ |
+
+### 当前状态（2026-09-22 晚）
+- tdx-connector 服务端会话过期（"Session not found or expired"）整晚未恢复，需在连接器管理
+  重启 tdx-connector 后首跑实测。iFinD 正常。
+- 代码层全部就绪：fetch_tdx_market_quotes.py / fetch_tdx_seat_rankings.py /
+  fetch_ifind_option_factors.py / build 优先级 / SEAT_ROWS_SOURCE=tdx 开关。
+- 旧链路文件保留但不再运行：fetch_seat_flow.py、qhkch_browser_login.js、qhkch_login.py、
+  qhkch_step1.js、qhkch_step2.js、fetch_sina_quhe_main_quotes.py（回退可用）。

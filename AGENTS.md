@@ -97,3 +97,4 @@
 - 国债与外盘若后续需要，另做专题，不混入两份正式日报。
 - 期权波动率 demo 脚本为 `scripts/generate_option_vol_report.py`，输出到 `output/option_vol_report_YYYYMMDD/report.html`。
 - 期权 demo 可以尝试访问 OpenVLab market、行情 light 页面和 volatility analysis 页面；如果公开页面只返回动态前端壳或历史接口不可见，必须在报告中标注抓取状态，不得把截图样例或缺失数据伪装成实时确认数据。
+- 席位与行情数据源已迁移通达信（2026-09-22）：每日更新一律走 tdx_futures_quotes（整市场×5）+ tdx_futures_deep_info（逐品种排行），Agent 落盘 data/tdx_raw/ 后跑 scripts/fetch_tdx_market_quotes.py 与 fetch_tdx_seat_rankings.py；机构报告加 SEAT_ROWS_SOURCE=tdx；qhkch cookie 链路退役，同花顺截图与 OpenVLab 截图取消。仅在 tdx 服务不可用时按 handoff 回退 qhkch/新浪。
