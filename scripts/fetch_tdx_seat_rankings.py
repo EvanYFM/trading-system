@@ -79,8 +79,35 @@ def to_float(text: str) -> float | None:
         return None
 
 
+def extract_result_set_rows(payload: object) -> list[dict] | None:
+    """tdx 真实结构：data.result_sets = [position_rankings(无chg), position_change_rankings(带chg), net_position_rankings]。
+
+    优先取带 change_amount 的 position_change_rankings（id 含 change）；
+    缺失时回退为其余集合全部行。非该结构返回 None 交给通用逻辑。
+    """
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    sets = data.get("result_sets") if isinstance(data, dict) else None
+    if not isinstance(sets, list):
+        return None
+    rows: list[dict] = []
+    for s in sets:
+        if isinstance(s, dict) and "change" in str(s.get("id", "")).lower() and isinstance(s.get("rows"), list):
+            rows.extend(r for r in s["rows"] if isinstance(r, dict))
+    if rows:
+        return rows
+    for s in sets:
+        if isinstance(s, dict) and isinstance(s.get("rows"), list):
+            rows.extend(r for r in s["rows"] if isinstance(r, dict))
+    return rows or None
+
+
 def extract_rows(payload: object) -> list[dict]:
-    """宽容提取行数组：递归寻找最深的 dict 列表。"""
+    """宽容提取行数组：优先 tdx result_sets（change 榜），否则递归寻找最深的 dict 列表。"""
+    preferred = extract_result_set_rows(payload)
+    if preferred is not None:
+        return preferred
     if isinstance(payload, list):
         return [r for r in payload if isinstance(r, dict)]
     if isinstance(payload, dict):
@@ -214,12 +241,16 @@ def main() -> None:
             chg = to_float(pick(row, ["CHANGEAMOUNT", "CHANGE", "增减", "较昨增减", "增减量"]))
             if pos is None:
                 continue
-            # 品种与合约：优先行内字段，否则用文件名 hint
+            # 品种与合约：优先行内字段；tdx 真实行无合约字段，退化为文件名品种 hint
             code = pick(row, ["CONTRACT", "CODE", "INSTRUMENTID", "合约", "合约代码"]) or symbol_hint
             parsed = parse_contract(code)
-            if not parsed:
+            if parsed:
+                symbol, contract = parsed
+            elif re.fullmatch(r"[A-Za-z]{1,3}", code):
+                # 行内只有品种（无合约月份）：品种=hint，合约稍后从主力行情 CSV 补齐
+                symbol, contract = code.upper(), ""
+            else:
                 continue
-            symbol, contract = parsed
             if symbol in FINANCE_SYMBOLS:
                 continue
             key = (symbol, member)
@@ -232,6 +263,25 @@ def main() -> None:
     if not merged:
         print("[error] 未解析出任何持仓行，请检查原始数据结构（rank_type/member_name 字段）")
         sys.exit(2)
+
+    # 合约列补齐：tdx 排行行内无合约代码，从主力行情 CSV（tdx → sina_quhe 回退）取主连合约
+    contract_by_symbol: dict[str, str] = {}
+    for quote_name in (f"tdx_main_quotes_{RUN_DATE}.csv", f"sina_quhe_main_quotes_{RUN_DATE}.csv"):
+        quote_path = OUT_DIR / quote_name
+        if quote_path.is_file():
+            with quote_path.open("r", encoding="utf-8-sig", newline="") as handle:
+                for qrow in csv.DictReader(handle):
+                    sym = (qrow.get("symbol") or "").strip().upper()
+                    con = (qrow.get("contract") or "").strip()
+                    if sym and con and sym not in contract_by_symbol:
+                        contract_by_symbol[sym] = con
+            break
+    for (symbol, _broker), slot in merged.items():
+        if not slot["contract"]:
+            slot["contract"] = contract_by_symbol.get(symbol, "")
+    unfilled = sorted({s for (s, _b), sl in merged.items() if not sl["contract"]})
+    if unfilled:
+        print(f"[warn] {len(unfilled)} 个品种无主力行情可补合约列: {','.join(unfilled)}")
 
     position_rows: list[dict] = []
     for (symbol, broker), slot in sorted(merged.items()):

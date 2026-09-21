@@ -40,6 +40,8 @@ EXCLUDED_SYMBOLS = {
     "IC", "IF", "IH", "IM", "T", "TF", "TL", "TS", "CS",
     "AD", "PL", "RR", "CY", "OP", "RS",
     "PF", "PR", "BC",
+    # tdx 首跑（2026-09-21）新增可见品种：是否纳入网站宇宙待用户确认，先排除保持与 0921 口径一致
+    "SC", "EC", "PD", "PT",
 }
 # 中金所金融期货：网站不纳入
 FINANCE_DOMAINS = {"47"}
@@ -156,7 +158,7 @@ def pick_main_contract(rows: list[dict], symbol: str, now_ym: tuple[int, int]) -
         ym = contract_ym(code)
         if ym and ym <= now_ym:  # 交割月或已过月（跨年合约如 9 月的 2701 不会被误杀）
             continue
-        oi = to_float(pick(row, ["OPENINTEREST", "POSITION", "POSITIONCOUNT", "CJZL"])) or 0.0
+        oi = to_float(pick(row, ["OPENINTEREST", "POSITION", "POSITIONCOUNT", "CJZL", "VOLINSTOCK"])) or 0.0
         vol = to_float(pick(row, ["VOL", "VOLUME", "CJSL"])) or 0.0
         candidates.append((-oi, -vol, ym or (99, 99), row))
     if not candidates:
@@ -263,20 +265,30 @@ def main() -> None:
         market = next(m for m, r in entries if r is main_row)
         code = pick(main_row, ["CODE", "OBJ", "SECURITYCODE", "CONTRACTCODE"])
 
-        close = to_float(pick(main_row, ["CLOSE", "CLOSEPRICE", "SPJ", "NOW"]))
-        presettle = to_float(pick(main_row, ["PRESETTLE", "PRESETTLEMENTPRICE", "ZJJJ", "YSDJ"]))
+        close = to_float(pick(main_row, ["NOW", "CLOSEPRICE", "SPJ"]))
+        # tdx 真实行语义（2026-09-21 实测）：CLOSE=昨结算、NOW=最新价、MGJZC=买价、AVERAGE=均价。
+        # ClearPrice 恒为 "0" 是占位字段，绝不能进候选表（pick 取首个命中，会压过 CLOSE）。
+        presettle = to_float(pick(main_row, ["PRESETTLE", "PRESETTLEMENTPRICE", "ZJJJ", "YSDJ", "CLOSE"]))
         change_pct = to_float(pick(main_row, ["PERCENT", "ZDF", "CHANGEPERCENT", "PCTCHANGE", "ZDF1"]))
         change_amount = to_float(pick(main_row, ["CHANGE", "ZDE", "CHANGEAMOUNT"]))
         open_ = to_float(pick(main_row, ["OPEN", "KPJ", "OPENPRICE"]))
-        high = to_float(pick(main_row, ["HIGH", "ZGJ", "HIGHPRICE"]))
-        low = to_float(pick(main_row, ["LOW", "ZDJ", "LOWPRICE"]))
+        high = to_float(pick(main_row, ["HIGH", "ZGJ", "HIGHPRICE", "MAX"]))
+        low = to_float(pick(main_row, ["LOW", "ZDJ", "LOWPRICE", "MIN"]))
         volume = to_float(pick(main_row, ["VOL", "VOLUME", "CJSL"]))
         turnover = to_float(pick(main_row, ["AMOUNT", "TURNOVER", "CJJE"]))
-        open_interest = to_float(pick(main_row, ["OPENINTEREST", "POSITION", "POSITIONCOUNT", "CJZL"]))
+        open_interest = to_float(pick(main_row, ["OPENINTEREST", "POSITION", "POSITIONCOUNT", "CJZL", "VOLINSTOCK"]))
         oi_change = to_float(
-            pick(main_row, ["OPENINTERESTCHANGE", "CANGCHA", "POSITIONCHANGE", "VOLINSTOCK", "QYCC"])
+            pick(main_row, ["OPENINTERESTCHANGE", "CANGCHA", "POSITIONCHANGE", "QYCC"])
         )
+        if oi_change is None and open_interest is not None:
+            prev_oi = to_float(pick(main_row, ["PREVOLINSTOCK"]))
+            if prev_oi is not None:
+                oi_change = round(open_interest - prev_oi, 2)
 
+        # tdx 真实行无现成涨跌幅字段（LB=量比），按期货口径自算：现价 vs 昨结算
+        if change_pct is None and change_amount is None and close and presettle:
+            change_pct = round((close - presettle) / presettle * 100, 4)
+            change_amount = round(close - presettle, 4)
         # 涨跌幅兜底：change_amount / 昨结（与新浪"涨跌按前结算"口径一致）
         if change_pct is None and change_amount is not None and presettle:
             change_pct = round(change_amount / presettle * 100, 4)
@@ -289,7 +301,7 @@ def main() -> None:
             derived = change_amount / presettle * 100
             validation = "TDX_SETTLE_AGREES" if abs(derived - change_pct) <= 0.05 else "TDX_SETTLE_DIFFERS"
 
-        if close is None or change_pct is None:
+        if close is None or close <= 0 or change_pct is None:
             print(f"[warn] {symbol}: 缺收盘或涨跌幅，跳过")
             continue
 

@@ -153,3 +153,54 @@ Pages强制门禁待管理员激活：Source改GitHub Actions，仓库变量PAGE
   fetch_ifind_option_factors.py / build 优先级 / SEAT_ROWS_SOURCE=tdx 开关。
 - 旧链路文件保留但不再运行：fetch_seat_flow.py、qhkch_browser_login.js、qhkch_login.py、
   qhkch_step1.js、qhkch_step2.js、fetch_sina_quhe_main_quotes.py（回退可用）。
+
+## 数据源再迁移：本地 akshare + 东财妙想 DCE（2026-09-21 用户确认"不要再走 quota 连接器"）
+
+### 变更原因
+tdx-connector 逐品种查询在日更场景下不可持续：席位 63 次 + 行情 60 次 ≈ 120+ 次/天 MCP 调用，
+必然触及 quota 上限；且整市场行情查询被服务端截断为 80 行、按涨幅排序，品种覆盖不全（首跑仅救回 13 品种）。
+另实测发现 tdx 行情行的 `ClearPrice` 恒为 `"0"`（占位字段），昨结算在 `CLOSE`，涨跌幅须按 `NOW vs CLOSE` 自算。
+
+### 新数据源矩阵
+| 数据 | 数据源 | 调用成本 | 口径 |
+|---|---|---|---|
+| 行情（收盘/涨跌幅/持仓/仓差/量额） | `fetch_sina_quhe_main_quotes.py`（本地 HTTP） | 0 | 涨跌幅按昨结算 |
+| 席位 上期所 | `ak.get_shfe_rank_table(date)` | 0（本地） | 前20，含增减 |
+| 席位 郑商所 | `ak.get_rank_table_czce(date)` | 0（本地） | 前20，含增减 |
+| 席位 广期所 | `ak.futures_gfex_position_rank(date)` | 0（本地） | 前20，含增减 |
+| 席位 大商所 | 东财妙想 `mx_comprehensive_finance_data`（Agent 落盘） | 6 次/天 | **前10**（东财表为"前十名"） |
+| return_10d/20d/30d/monthly | 待接（原 tdx_kline / iFinD 主连） | — | 当前留空 |
+
+### 大商所缺口说明（DCE 无本地可用源）
+- akshare `futures_dce_position_rank` 需本地 zip（BadZipFile）；`get_dce_rank_table` 已废弃
+- 官网 `memberDealPosi/batchDownload` 被 WAF 拦截：HTTP 412 + JS 挑战，
+  requests / curl_cffi(chrome 指纹) / HTTPS / cookie 预热 / 伪造 Referer 全部无效
+- 新浪 `futures_hold_pos_sina` 不覆盖大商所（返回空模板 29195 字节、0 会员名）
+- 浏览器方案需下载 ~500MB Chromium，与"C 盘 98% 占用"冲突，暂不采用
+- 结论：DCE 走东财妙想，接受前10口径（其余三所前20）
+
+### 新每日流程（席位部分）
+1. Agent 分 6 批调东财妙想（每批 3 合约）：
+   `query="<date> 大商所 <合约1>、<合约2>、<合约3> 三个合约的期货成交持仓数据表，每个合约列出多单持仓前10席位及增减、空单持仓前10席位及增减"`
+   → 落盘 `data/mx_raw/dce_seat_rankings_<date>.json`（schema 见 fetch_akshare_seat_rankings.py docstring）
+2. `REPORT_DATE=<date> python scripts/fetch_akshare_seat_rankings.py`
+   → 自动取 SHFE/CZCE/GFEX（本地）+ 读 DCE 原始文件
+   → `data/akshare_main_position_rows_<date>.csv`（列与 qhkch 时代完全同构，含 net_pos/flow_score 等 6 个派生列）
+   → `data/seat_flow_amount_<date>.json`（8 家经纪商净流动金额）
+3. `SEAT_ROWS_SOURCE=akshare REPORT_DATE=<date> python scripts/generate_institutional_seat_report.py`
+4. `REPORT_DATE=<date> python scripts/build_research_dashboard.py`（持仓行优先级 akshare > tdx > qhkch）
+
+### 已验证锚点（2026-09-21）
+- 上期所 cu2611 三方逐位一致（akshare = 新浪 = tdx 交易所官方）：
+  中信期货 多26045/+1249 空15949/+410；国泰君安 多10830/+970 空16267/+896
+  （派生 net=-5437、flow=+74，与 tdx 净持仓榜逐位相同）
+- 郑商所 MA701：国泰君安 多108962/+106（与新浪交叉一致）
+- 主力合约改由排行自身"前20持仓合计最大"判定（不再依赖行情源的合约猜测）：
+  CU→CU2611（margin_reference 的 cu2610 已过期）、MA→MA701、PG→PG2611
+- 全链路：63 品种 / 1517 持仓行 / seat_flow 8/8 / build 63 快照通过校验闸门 / 50 单测全过
+
+### 与 tdx 流程的关系
+上面「数据源迁移：通达信 + 同花顺 iFinD（2026-09-22）」一节的流程**已被本节替代**。
+`fetch_tdx_market_quotes.py` / `fetch_tdx_seat_rankings.py` 保留备用（需 quota，不用于日更）。
+tdx 时期修复的两个 bug 依然有效：① 交割月判定用 (年,月) 元组比较（跨年合约 2701 不被误杀）；
+② 昨结算取 `CLOSE`（`ClearPrice` 恒为 0 不可用）。

@@ -49,18 +49,20 @@ def broker_to_group() -> dict[str, str]:
     return mapping
 
 
-def fetch_rows_tdx(requested_date: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """tdx 数据源模式（2026-09-22 迁移）：读 fetch_tdx_seat_rankings.py 输出的持仓行。
+def fetch_rows_rankings(requested_date: str, source: str = "akshare") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """交易所排行数据源模式：读 fetch_<source>_seat_rankings.py 输出的持仓行。
 
-    数据 = data/tdx_main_position_rows_<date>.csv（交易所前 20 排行合成，列兼容）。
+    source='akshare'（2026-09-21 本地化，零 MCP quota，覆盖 SHFE/CZCE/GFEX）
+    source='tdx'（旧 MCP 链路，需 quota，仅作备用）
+    数据列统一为 symbol/contract/broker/long_pos/long_chg/short_pos/short_chg/date。
     经纪商 → 分组按本脚本 GROUPS 名单判定；fetch_status 合成每分组的行数统计。
     """
-    csv_path = ROOT / "data" / f"tdx_main_position_rows_{RUN_DATE}.csv"
+    csv_path = ROOT / "data" / f"{source}_main_position_rows_{RUN_DATE}.csv"
     if not csv_path.exists():
-        raise RuntimeError(f"tdx 持仓行不存在: {csv_path}（先运行 fetch_tdx_seat_rankings.py）")
+        raise RuntimeError(f"{source} 持仓行不存在: {csv_path}（先运行 fetch_{source}_seat_rankings.py）")
     df = pd.read_csv(csv_path, encoding="utf-8-sig")
     if df.empty:
-        raise RuntimeError(f"tdx 持仓行为空: {csv_path}")
+        raise RuntimeError(f"{source} 持仓行为空: {csv_path}")
     group_map = broker_to_group()
     df["group"] = df["broker"].map(group_map).fillna("内资")
     # 品种中文名：优先 margin_reference 映射（东方财富保证金表），缺失时用代码
@@ -74,15 +76,16 @@ def fetch_rows_tdx(requested_date: str) -> tuple[pd.DataFrame, pd.DataFrame]:
             if sym and name and sym not in variety_map:
                 variety_map[sym] = name
     df["variety"] = df["symbol"].map(variety_map).fillna(df["symbol"].astype(str))
-    df["url"] = "tdx-connector tdx_futures_deep_info"
+    origin = "akshare 交易所持仓排行" if source == "akshare" else "tdx-connector tdx_futures_deep_info"
+    df["url"] = origin
     status = (
         df.groupby("group")
         .agg(broker=("broker", "nunique"), rows=("broker", "size"))
         .reset_index()
     )
     status["date"] = requested_date
-    status["url"] = "tdx-connector tdx_futures_deep_info"
-    status["note"] = "OK (tdx rankings top20)"
+    status["url"] = origin
+    status["note"] = f"OK ({source} rankings top20)"
     status = status[["group", "broker", "date", "rows", "url", "note"]]
     status = status.rename(columns={"broker": "brokers"})
     return df, status
@@ -167,9 +170,10 @@ def fetch_rows() -> tuple[pd.DataFrame, pd.DataFrame]:
     rows: list[dict] = []
     status: list[dict] = []
     requested_date = f"{RUN_DATE[:4]}-{RUN_DATE[4:6]}-{RUN_DATE[6:]}"
-    # 2026-09-22 数据源迁移：SEAT_ROWS_SOURCE=tdx 时改读通达信持仓排行（退役 qhkch cookie 链路）
-    if os.environ.get("SEAT_ROWS_SOURCE", "").strip().lower() == "tdx":
-        return fetch_rows_tdx(requested_date)
+    # 2026-09-21 数据源本地化：SEAT_ROWS_SOURCE=akshare（默认，零 quota）/ tdx（旧 MCP 链路）
+    source = os.environ.get("SEAT_ROWS_SOURCE", "").strip().lower()
+    if source in ("akshare", "tdx"):
+        return fetch_rows_rankings(requested_date, source)
     for group, brokers in GROUPS.items():
         for broker in brokers:
             try:
