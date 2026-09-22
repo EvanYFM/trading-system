@@ -823,7 +823,9 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     trend_file = current_trend_file if current_trend_file.exists() else fallback_trend_file
     trend_rows = read_csv(trend_file) if trend_file else read_csv(amount_dir / "trend_temperature_used.csv")
     trends = trend_index(trend_rows, report_date)
-    current_quote_file = ROOT / "data" / f"tdx_main_quotes_{report_date}.csv"
+    current_quote_file = ROOT / "data" / f"fiona_main_quotes_{report_date}.csv"
+    if not current_quote_file.exists():
+        current_quote_file = ROOT / "data" / f"tdx_main_quotes_{report_date}.csv"
     if not current_quote_file.exists():
         current_quote_file = ROOT / "data" / f"sina_quhe_main_quotes_{report_date}.csv"
     legacy_quote_file = ROOT / "data" / f"eastmoney_main_quotes_{report_date}.csv"

@@ -1,0 +1,312 @@
+# -*- coding: utf-8 -*-
+"""繁微 Fiona 行情 → 网站行情 CSV（2026-09-22 迁移，替代本地新浪 sina_quhe 链路）。
+
+数据源：`futures_market_data` MCP（streamable HTTP，公开免鉴权）
+    https://track.finoview.com.cn/fiona/mcp/futures_market_data
+
+调用构成（约 14 次/天）：
+1. `get_futures_snapshot_quotes`（无参，1 次）→ 87 品种的活跃合约 + 当日行情快照
+   字段：开盘价/收盘价/最高价/最低价/成交量/成交额/结算价/前结算价/涨跌额/涨跌幅/持仓量
+2. `get_futures_dominant_quotes`（symbol 最多 5 个/次，日线）→ 主力收盘价序列
+   用于计算 return_10d/20d/30d/monthly_return 与持仓量日变化（约 13 次）
+
+输出（列与既有 CSV 完全兼容，下游零改动）：
+    data/fiona_main_quotes_<date>.csv   —— 与 sina_quhe_main_quotes 同 schema
+    data/ths_main_quotes_<date>.csv     —— 与同花顺转录同 schema（marketFlow 行）
+    data/fiona_raw/quotes_<date>.json   —— 原始快照（留档，便于回溯口径）
+
+用法：
+    REPORT_DATE=20260922 python scripts/fetch_fiona_market_quotes.py
+"""
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+ROOT = Path(__file__).resolve().parents[1]
+RUN_DATE = os.environ.get("REPORT_DATE", "").strip()
+OUT_DIR = Path(os.environ["FIONA_OUT_DIR"]) if os.environ.get("FIONA_OUT_DIR") else ROOT / "data"
+RAW_DIR = OUT_DIR / "fiona_raw"
+
+MCP_URL = os.environ.get(
+    "FIONA_MCP_URL",
+    "https://track.finoview.com.cn/fiona/mcp/futures_market_data",
+)
+SYMBOLS_PER_SERIES_CALL = 5   # 接口硬上限
+SERIES_LOOKBACK_DAYS = 55     # 覆盖 30 个交易日 + 当月首日
+ROW_LIMIT = 500
+
+FINANCE_SYMBOLS = {"IH", "IF", "IC", "IM", "T", "TF", "TS", "TL"}
+EXCLUDED_SYMBOLS = {
+    "CS", "AD", "PL", "RR", "CY", "OP", "RS", "PF", "PR", "BC",
+    "SC", "EC", "PD", "PT",
+}
+DEAD_SYMBOLS = {"BB", "FB", "JR", "PM", "RI", "WH", "WR", "ZC", "LG"}
+SKIP_SYMBOLS = FINANCE_SYMBOLS | EXCLUDED_SYMBOLS | DEAD_SYMBOLS
+
+EXCHANGE_NAMES = {
+    "SHF": "上期所", "INE": "上期能源", "DCE": "大商所",
+    "CZC": "郑商所", "GFE": "广期所", "CFE": "中金所",
+}
+
+QUOTE_CSV_COLUMNS = [
+    "symbol", "variety", "contract", "market", "source_date",
+    "open", "high", "low", "close", "change_pct", "change_amount",
+    "volume", "turnover", "amplitude_pct", "source", "source_url",
+    "validation_status", "status",
+]
+THS_CSV_COLUMNS = [
+    "symbol", "contract", "status", "source_date",
+    "close", "change_pct", "return_10d", "return_20d", "return_30d",
+    "monthly_return", "volume", "turnover", "open_interest",
+    "open_interest_change", "open_interest_change_pct", "capital_flow", "source",
+]
+
+
+# ---------------------------------------------------------------- MCP
+
+def mcp_call(tool: str, arguments: dict, *, retries: int = 3) -> dict:
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments}}
+    last_error: Exception | None = None
+    for attempt in range(retries):
+        try:
+            request = urllib.request.Request(
+                MCP_URL, data=json.dumps(body).encode(), method="POST",
+                headers={"Content-Type": "application/json",
+                         "Accept": "application/json, text/event-stream"},
+            )
+            with urllib.request.urlopen(request, timeout=120) as response:
+                raw = response.read().decode("utf-8", "replace")
+            payload = None
+            for line in raw.splitlines():
+                if line.startswith("data: "):
+                    try:
+                        payload = json.loads(line[6:])
+                    except json.JSONDecodeError:
+                        continue
+            if payload is None:
+                raise RuntimeError(f"{tool} 响应无法解析")
+            if "error" in payload:
+                raise RuntimeError(f"{tool} 返回错误: {str(payload['error'])[:160]}")
+            result = payload.get("result", {})
+            if "structuredContent" not in result:
+                raise RuntimeError(f"{tool} 缺少 structuredContent")
+            return result["structuredContent"]
+        except (urllib.error.URLError, TimeoutError, RuntimeError) as exc:
+            last_error = exc
+    raise RuntimeError(f"{tool} 调用失败: {last_error}")
+
+
+def rows_as_dicts(block: dict) -> list[dict]:
+    columns = block.get("columns") or []
+    return [dict(zip(columns, row)) for row in (block.get("rows") or [])]
+
+
+# ---------------------------------------------------------------- 工具
+
+def to_float(value: object) -> float | None:
+    text = str(value).replace(",", "").replace("%", "").strip()
+    if text in ("", "-", "--", "None", "nan", "null", "\t"):
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def workdays_back(end: str, days: int) -> str:
+    """粗略回溯自然日（覆盖足够交易日，多取无妨）。"""
+    when = datetime.strptime(end, "%Y%m%d") - timedelta(days=days)
+    return when.strftime("%Y%m%d")
+
+
+def build_returns(series: list[tuple[str, float]]) -> dict[str, float | None]:
+    """按日期升序的收盘价序列计算 10/20/30 交易日与当月涨幅。"""
+    empty = {"return_10d": None, "return_20d": None, "return_30d": None, "monthly_return": None}
+    if not series:
+        return empty
+    last_day, last_close = series[-1]
+
+    def pct_over(bars: int) -> float | None:
+        if len(series) <= bars or not series[-1 - bars][1]:
+            return None
+        return round((last_close / series[-1 - bars][1] - 1) * 100, 2)
+
+    month_prefix = last_day[:6]
+    month_first = next((c for d, c in series if d.startswith(month_prefix)), None)
+    return {
+        "return_10d": pct_over(10),
+        "return_20d": pct_over(20),
+        "return_30d": pct_over(30),
+        "monthly_return": round((last_close / month_first - 1) * 100, 2) if month_first else None,
+    }
+
+
+def fetch_series(symbols: list[str], start: str, end: str) -> tuple[
+    dict[str, list[tuple[str, float]]], dict[str, list[float]]
+]:
+    """按批拉主力日线，一次返回 (收盘价序列, 持仓量序列)——两者同源于同一响应。"""
+    closes: dict[str, list[tuple[str, float]]] = {}
+    ois: dict[str, list[float]] = {}
+    batches = [symbols[i:i + SYMBOLS_PER_SERIES_CALL] for i in range(0, len(symbols), SYMBOLS_PER_SERIES_CALL)]
+    for index, batch in enumerate(batches, 1):
+        try:
+            block = mcp_call("get_futures_dominant_quotes", {
+                "start_date": start, "end_date": end,
+                "symbol": ",".join(batch), "frequency": "1d", "limit": ROW_LIMIT,
+            })
+        except RuntimeError as exc:
+            print(f"  [warn] 序列批次 {index}/{len(batches)} 失败: {str(exc)[:110]}")
+            continue
+        if block.get("truncated"):
+            print(f"  [warn] 序列批次 {index} 被截断（total={block.get('total')}）")
+        for item in rows_as_dicts(block):
+            symbol = str(item.get("品种代码", "")).strip().upper()
+            day = re.sub(r"[^\d]", "", str(item.get("交易日期", "")))[:8]
+            close = to_float(item.get("收盘价"))
+            oi = to_float(item.get("持仓量"))
+            if not symbol or len(day) != 8:
+                continue
+            if close is not None:
+                closes.setdefault(symbol, []).append((day, close))
+            if oi is not None:
+                ois.setdefault(symbol, []).append(oi)
+        print(f"  序列批次 {index}/{len(batches)}: {len(batch)} 品种")
+    for symbol in closes:
+        closes[symbol].sort(key=lambda pair: pair[0])
+    return closes, ois
+
+
+# ---------------------------------------------------------------- 主流程
+
+def main() -> None:
+    if not RUN_DATE:
+        print("[error] 需指定 REPORT_DATE=YYYYMMDD")
+        sys.exit(2)
+    iso_date = f"{RUN_DATE[:4]}-{RUN_DATE[4:6]}-{RUN_DATE[6:]}"
+    print(f"[info] Fiona 行情抓取 date={RUN_DATE}")
+
+    snapshot = mcp_call("get_futures_snapshot_quotes", {})
+    snap_rows = rows_as_dicts(snapshot)
+    if not snap_rows:
+        print("[error] 快照为空")
+        sys.exit(2)
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
+    (RAW_DIR / f"quotes_{RUN_DATE}.json").write_text(
+        json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+    print(f"[info] 快照 {len(snap_rows)} 品种（原始留档 {RAW_DIR.name}/quotes_{RUN_DATE}.json）")
+
+    # 只保留网站宇宙
+    universe = []
+    for item in snap_rows:
+        symbol = str(item.get("品种代码", "")).strip().upper()
+        if not symbol or symbol in SKIP_SYMBOLS:
+            continue
+        universe.append((symbol, item))
+    symbols = [s for s, _ in universe]
+    print(f"[info] 宇宙内品种 {len(symbols)}")
+
+    series, oi_series = fetch_series(symbols, workdays_back(RUN_DATE, SERIES_LOOKBACK_DAYS), RUN_DATE)
+
+    quote_rows: list[dict] = []
+    ths_rows: list[dict] = []
+    for symbol, item in universe:
+        contract = str(item.get("合约代码", "")).strip().upper()
+        close = to_float(item.get("收盘价"))
+        presettle = to_float(item.get("前结算价"))
+        change_pct = to_float(item.get("涨跌幅"))
+        change_amount = to_float(item.get("涨跌额"))
+        high = to_float(item.get("最高价"))
+        low = to_float(item.get("最低价"))
+        if close is None or close <= 0:
+            print(f"[warn] {symbol}: 无有效收盘价，跳过")
+            continue
+        if presettle and change_amount is None:
+            change_amount = round(close - presettle, 4)
+        validation = "OK"
+        if change_pct is not None and change_amount is not None and presettle:
+            derived = change_amount / presettle * 100
+            validation = "FIONA_SETTLE_AGREES" if abs(derived - change_pct) <= 0.05 else "FIONA_SETTLE_DIFFERS"
+
+        amplitude = None
+        if high is not None and low is not None and presettle:
+            amplitude = round((high - low) / presettle * 100, 2)
+
+        exchange = str(item.get("交易所代码", "")).strip().upper()
+        quote_rows.append({
+            "symbol": symbol,
+            "variety": str(item.get("品种名称", "")).strip(),
+            "contract": contract,
+            "market": EXCHANGE_NAMES.get(exchange, exchange),
+            "source_date": str(item.get("交易日期", iso_date)),
+            "open": to_float(item.get("开盘价")), "high": high, "low": low, "close": close,
+            "change_pct": change_pct, "change_amount": change_amount,
+            "volume": to_float(item.get("成交量")), "turnover": to_float(item.get("成交额")),
+            "amplitude_pct": amplitude,
+            "source": "繁微 Fiona 期货快照（活跃合约）",
+            "source_url": "fiona futures_market_data get_futures_snapshot_quotes",
+            "validation_status": validation,
+            "status": "OK",
+        })
+
+        returns = build_returns(series.get(symbol, []))
+        open_interest = to_float(item.get("持仓量"))
+        oi_change = None
+        values = oi_series.get(symbol) or []
+        if len(values) >= 2:
+            oi_change = round(values[-1] - values[-2], 2)
+        oi_change_pct = (
+            round(oi_change / open_interest * 100, 2)
+            if oi_change is not None and open_interest else None
+        )
+        ths_rows.append({
+            "symbol": symbol, "contract": contract, "status": "OK",
+            "source_date": str(item.get("交易日期", iso_date)),
+            "close": close, "change_pct": change_pct,
+            "return_10d": returns["return_10d"], "return_20d": returns["return_20d"],
+            "return_30d": returns["return_30d"], "monthly_return": returns["monthly_return"],
+            "volume": to_float(item.get("成交量")), "turnover": to_float(item.get("成交额")),
+            "open_interest": open_interest,
+            "open_interest_change": oi_change,
+            "open_interest_change_pct": oi_change_pct,
+            # Fiona 无同花顺"资金流向"等价字段；市场资金流信号由 open_interest_change 体现
+            "capital_flow": "",
+            "source": "繁微 Fiona（活跃合约，区间涨幅为主力日线）",
+        })
+
+    if not quote_rows:
+        print("[error] 未产出任何行情行")
+        sys.exit(2)
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    quote_path = OUT_DIR / f"fiona_main_quotes_{RUN_DATE}.csv"
+    with quote_path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=QUOTE_CSV_COLUMNS)
+        writer.writeheader()
+        writer.writerows(quote_rows)
+
+    ths_path = OUT_DIR / f"ths_main_quotes_{RUN_DATE}.csv"
+    with ths_path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=THS_CSV_COLUMNS)
+        writer.writeheader()
+        writer.writerows(ths_rows)
+
+    missing_returns = [r["symbol"] for r in ths_rows if r["return_10d"] is None]
+    print(f"out={quote_path} | 品种 {len(quote_rows)}")
+    print(f"out={ths_path} | marketFlow 行 {len(ths_rows)}")
+    if missing_returns:
+        print(f"[info] {len(missing_returns)} 个品种缺区间涨幅: {','.join(missing_returns[:12])}")
+
+
+if __name__ == "__main__":
+    main()
