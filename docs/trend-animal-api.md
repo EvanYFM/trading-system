@@ -27,7 +27,7 @@ python scripts/generate_margin_weighted_seat_report.py
 - `data/trend_animal_fetch_status_YYYYMMDD.json`：数据日期、请求字段、预估费用、解析数量与未匹配品种；不包含密钥、请求 URL 或余额。
 - `output/margin_weighted_seat_report_YYYYMMDD/data/trend_temperature_used.csv`：保证金报告实际使用的趋势文件副本。
 
-CSV 中以 `report_scope` 区分重点商品与股指。保证金报告的“趋势温度与资金共振”模块将商品 API 事实与三方净金额并列；独立股指模块将指数趋势温度、日收益原值与 `IH/IF/IC/IM` 三方净金额并列。科创 50、创业板 50 没有席位持仓时只展示趋势事实，不伪造资金流。温度与右侧状态是接口事实；“资金顺势/逆势/未验证”是按用户规则作出的分析判断。
+CSV 中以 `report_scope` 区分范围（当前仅重点商品；股指的 `INDEX_ITEMS` 已于 2026-09-22 置空，不再抓取）。保证金报告的“趋势温度与资金共振”模块将商品 API 事实与三方净金额并列。温度与右侧状态是接口事实；“资金顺势/逆势/未验证”是按用户规则作出的分析判断。
 
 ## 解释边界
 
