@@ -139,9 +139,10 @@ def latest_dated_file(pattern: str, report_date: str) -> Path | None:
 
 
 def load_position_rows(report_date: str) -> list[dict[str, str]]:
-    """席位持仓行：优先 akshare 交易所排行（2026-09-21 本地化，零 quota），
-    回退 tdx（旧 MCP 链路），再回退 qhkch 经纪商页。"""
+    """席位持仓行：优先繁微 Fiona（2026-09-22 起，单源覆盖四所、前20口径、约 6 次调用/天），
+    回退 akshare（本地三所）、tdx（旧 MCP 链路）、qhkch 经纪商页。"""
     for name in (
+        f"fiona_main_position_rows_{report_date}.csv",
         f"akshare_main_position_rows_{report_date}.csv",
         f"tdx_main_position_rows_{report_date}.csv",
         f"qhkch_main_position_rows_{report_date}.csv",

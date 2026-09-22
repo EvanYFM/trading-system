@@ -76,7 +76,11 @@ def fetch_rows_rankings(requested_date: str, source: str = "akshare") -> tuple[p
             if sym and name and sym not in variety_map:
                 variety_map[sym] = name
     df["variety"] = df["symbol"].map(variety_map).fillna(df["symbol"].astype(str))
-    origin = "akshare 交易所持仓排行" if source == "akshare" else "tdx-connector tdx_futures_deep_info"
+    origin = {
+        "fiona": "繁微 Fiona futures_market_data（交易所前20席位）",
+        "akshare": "akshare 交易所持仓排行",
+        "tdx": "tdx-connector tdx_futures_deep_info",
+    }.get(source, source)
     df["url"] = origin
     status = (
         df.groupby("group")
@@ -170,9 +174,9 @@ def fetch_rows() -> tuple[pd.DataFrame, pd.DataFrame]:
     rows: list[dict] = []
     status: list[dict] = []
     requested_date = f"{RUN_DATE[:4]}-{RUN_DATE[4:6]}-{RUN_DATE[6:]}"
-    # 2026-09-21 数据源本地化：SEAT_ROWS_SOURCE=akshare（默认，零 quota）/ tdx（旧 MCP 链路）
+    # 席位数据源选择：fiona（繁微，2026-09-22 起默认）/ akshare（本地三所）/ tdx（旧 MCP 链路）
     source = os.environ.get("SEAT_ROWS_SOURCE", "").strip().lower()
-    if source in ("akshare", "tdx"):
+    if source in ("fiona", "akshare", "tdx"):
         return fetch_rows_rankings(requested_date, source)
     for group, brokers in GROUPS.items():
         for broker in brokers:

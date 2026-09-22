@@ -204,3 +204,43 @@ tdx-connector 逐品种查询在日更场景下不可持续：席位 63 次 + �
 `fetch_tdx_market_quotes.py` / `fetch_tdx_seat_rankings.py` 保留备用（需 quota，不用于日更）。
 tdx 时期修复的两个 bug 依然有效：① 交割月判定用 (年,月) 元组比较（跨年合约 2701 不被误杀）；
 ② 昨结算取 `CLOSE`（`ClearPrice` 恒为 0 不可用）。
+
+## 席位数据源定版：繁微 Fiona（2026-09-22 用户指定"优先通过技能获取"）
+
+### 为什么再换
+上一节的「akshare 三所 + 东财妙想 DCE」有两个问题：
+① 两个源合计 9 次调用（akshare 3 + 妙想 6），且大商所只有**前10**口径；
+② 用户实测 akshare 与东财妙想响应慢（"太卡"）。
+繁微 Fiona（技能 `fiona-positions-brokerseats` 的 `futures_market_data` MCP，公开免鉴权）
+**单源覆盖四所、交易所前20完整口径**，全流程约 9 次调用/天。
+
+### 接口与调用构成
+- 端点：`https://track.finoview.com.cn/fiona/mcp/futures_market_data`（streamable HTTP，无需鉴权）
+- 已注册到 `~/.workbuddy/mcp.json`（`futures_market_data` / `market_data_calculate`）；
+  新增 MCP 需在连接器管理页右上角「自定义连接器」点「信任」后才在本会话生效。
+- 调用序列：
+  1. `get_futures_snapshot_quotes`（无参，1 次）→ 87 品种的活跃合约 + 行情快照
+     （含开高低收、成交量额、持仓量、结算价/前结算价、涨跌幅）
+  2. `get_futures_member_positions`（`contract` 逗号批量，12 合约/次，`limit=500`）→ 席位前20 + 增减
+  3. 品种级回退：活跃合约在目标日无席位（换月错位）时，按 `symbol` 取该品种全部合约、
+     选"前20多单合计最大"者
+
+### 脚本与接线
+- 新增 `scripts/fetch_fiona_seat_rankings.py`
+  → `data/fiona_main_position_rows_<date>.csv`（列与 qhkch 时代同构，含 6 个派生列）
+  → `data/seat_flow_amount_<date>.json`（8 家经纪商净流动金额）
+- build `load_position_rows` 优先级：**fiona > akshare > tdx > qhkch**
+- 机构报告：`SEAT_ROWS_SOURCE=fiona`
+
+### 口径声明（重要）
+- **主力合约 = Fiona 活跃合约（成交量最大）**，与 akshare 的「前20持仓合计最大（OI 口径）」不同：
+  例 CU → Fiona 给 CU2610（当日量 17316 > CU2611 的 14324），OI 口径选 CU2611（OI 150317 > 149645）。
+  两种定义均有效；页面不显示具体合约代码，属内部口径差异。
+- 前20完整席位（相对东财妙想的前10是升级）；每行含"较上一交易日增减"。
+
+### 已验证（2026-09-21）
+- CU2610 国泰君安 多18506/+588 空6910/-227：Fiona 与 akshare（交易所源）逐位一致
+- CU2611 国泰君安 多10830/+970 空16267/+896：Fiona 与 akshare/tdx/新浪四方一致
+- I2701 中信期货 多43206/+143 空32348/+3646：Fiona 与东财妙想一致（大商所已补）
+- 全链路：56 品种 / 1544 行 / seat_flow 8/8 / build 63 快照过闸 / 50 单测全过
+- 回退实测：BZ/L/RU 活跃合约当日无席位 → 品种级回退到 BZ2611 / L2701 / RU2701
