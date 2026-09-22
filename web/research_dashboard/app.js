@@ -161,7 +161,7 @@ function renderTide() {
   }).join("");
 }
 
-/* 四 净持仓分布变化：全商品按当日资金净流入/流出排序取前五（剔除股指/国债） */
+/* 四 净持仓分布变化：全商品按当日资金净流入/流出排序取前五（防御性剔除股指/国债） */
 function renderNetFlowChanges() {
   const items = currentSnapshot().instruments
     .filter((item) => {
@@ -286,15 +286,6 @@ function renderWeather() {
     <div class="weather-reason">${escapeHtml(item.types)} · ${escapeHtml(item.reason)}</div>
     <div class="weather-reflection">盘面：${escapeHtml(item.reflection || "待验证")}</div>
   </div>`).join("") : `<div class="detail-empty">该快照没有可用农业天气风险数据。</div>`;
-}
-
-function renderStockIndices() {
-  const rows = currentSnapshot().stockIndices;
-  $("#stockIndexList").innerHTML = rows.length ? rows.map((item) => `<div class="index-row">
-    <div class="index-name"><strong>${escapeHtml(item.variety)}</strong><small>${escapeHtml(item.symbol)}${item.trend ? ` · 趋势${escapeHtml(item.trend.temperature || "-")}${item.trend.fresh ? "" : "（旧）"}` : ""}</small></div>
-    <div class="index-change"><small>当日涨跌</small><strong class="${item.quote?.changePct == null ? "" : signClass(item.quote.changePct)}">${item.quote?.changePct == null ? "暂无" : `${formatSigned(item.quote.changePct, 2)}%`}</strong></div>
-    <div class="index-value ${item.hasFuturesFlow ? signClass(item.amountSignal) : ""}"><small>三方资金</small><strong>${item.hasFuturesFlow ? formatAmount(item.amountSignal) : "无期货席位流"}</strong></div>
-  </div>`).join("") : `<div class="detail-empty">该快照没有独立股指数据。</div>`;
 }
 
 function renderOverviewStatus() {
@@ -694,7 +685,7 @@ function renderStatus() {
   const fetchStatus = Object.entries(summary.fetchStatus).map(([key, value]) => `<div class="status-line"><span>${escapeHtml(key)}</span><strong>${value} 个席位</strong></div>`).join("");
   $("#statusPanel").innerHTML = `<section class="status-block"><h3>席位披露</h3><div class="status-list"><div class="status-line"><span>报告日期</span><strong>${formatDate(snapshot.date)}</strong></div><div class="status-line"><span>网页披露日</span><strong>${escapeHtml(snapshot.disclosureDates.join(" / ") || "未披露")}</strong></div>${fetchStatus}</div></section>
     <section class="status-block"><h3>保证金口径</h3><div class="status-list"><div class="status-line"><span>覆盖率</span><strong>${(summary.marginCoverage * 100).toFixed(1)}%</strong></div><div class="status-line"><span>来源更新</span><strong>${escapeHtml(summary.marginSourceUpdate || "未披露")}</strong></div><div class="status-line"><span>缓存状态</span><strong>${escapeHtml(summary.marginCacheNote || "未知")}</strong></div></div></section>
-    <section class="status-block"><h3>行情、趋势与基本面</h3><div class="status-list"><div class="status-line"><span>当日收盘行情</span><strong>${summary.quoteFreshCount || 0} / ${summary.instrumentCount}</strong></div><div class="status-line"><span>当日趋势品种</span><strong>${summary.trendFreshCount} / ${summary.instrumentCount}</strong></div><div class="status-line"><span>期现基差覆盖</span><strong>${summary.basisCoveredCount || 0} 个</strong></div><div class="status-line"><span>仓单覆盖</span><strong>${summary.warehouseCoveredCount || 0} 个</strong></div><div class="status-line"><span>股指独立观察</span><strong>${snapshot.stockIndices.length} 个</strong></div></div></section>`;
+    <section class="status-block"><h3>行情、趋势与基本面</h3><div class="status-list"><div class="status-line"><span>当日收盘行情</span><strong>${summary.quoteFreshCount || 0} / ${summary.instrumentCount}</strong></div><div class="status-line"><span>当日趋势品种</span><strong>${summary.trendFreshCount} / ${summary.instrumentCount}</strong></div><div class="status-line"><span>期现基差覆盖</span><strong>${summary.basisCoveredCount || 0} 个</strong></div><div class="status-line"><span>仓单覆盖</span><strong>${summary.warehouseCoveredCount || 0} 个</strong></div></div></section>`;
 }
 
 function orderDecisionSignals(items) {
@@ -1060,7 +1051,7 @@ function renderCta() {
   const bull = rows.filter((row) => row.score >= 15).length;
   const bear = rows.filter((row) => row.score <= -15).length;
   $("#ctaSummary").innerHTML = [
-    summaryCard("CTA 样本", rows.length, `全量 ${allRows.length} 个，含股指 ${allRows.filter((row) => row.sector === "股指").length} 个`),
+    summaryCard("CTA 样本", rows.length, `全量 ${allRows.length} 个`),
     summaryCard("偏多", bull, "分数不低于 +15", "bull-text"),
     summaryCard("中性", rows.length - bull - bear, "-15 至 +15"),
     summaryCard("偏空", bear, "分数不高于 -15", "bear-text"),
@@ -1085,7 +1076,6 @@ function renderAll() {
   renderNetFlowChanges();
   renderSeatFlow();
   renderBrokerHighlights();
-  renderStockIndices();
   renderOverviewStatus();
   renderDetailWorkspace();
   renderInstrumentTable();

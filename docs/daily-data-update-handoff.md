@@ -275,3 +275,45 @@ tdx 时期修复的两个 bug 依然有效：① 交割月判定用 (年,月) �
   30 日与月涨幅略有差（CU 3.12 vs 3.29、1.92 vs 2.03）→ 基准日/换月拼接口径差异，待持续观察
 - **主力合约口径差异**：同花顺用 rb2701 / lc2701，Fiona 活跃合约用 RB2610 / LC2611 →
   属口径选择差异，非数据错误
+
+## 股指板块取消（2026-09-22 用户决定 C 方案："我现在日常不需要跟踪股指情况，可以在网站取消这个板块了"）
+
+### 决策路径
+- 背景：Fiona 席位迁移后，快照 `stockIndices` 不再产出，build 静默降级、无告警。
+- 根因链：现役席位源繁微 Fiona 只覆盖 **SHF/INE/DCE/CZC/GFE 五所**，**不含中金所 CFE**；
+  历史证据（9/21 保证金报告 `stock_index_amount_contract_rows.csv` 的 URL 为
+  `x.qhkch.com/broker/position?...&date=2026-09-21`，含 ic2610/if2612）表明
+  股指席位**原由 qhkch 提供**；qhkch 退役即断供。
+- 实测反证：Fiona 席位 CSV 56 品种无股指；akshare 与 qhkch 的 9/21 席位 CSV **也都无股指**
+  → 股指从来不在现役席位 CSV 里。
+- 三选一（A 补中金所源 / B 接受缺口加告警 / C 取消板块）→ 用户选 **C**。
+
+### 代码清理面（已全部完成）
+| 层 | 文件 | 变更 |
+|---|---|---|
+| build 产出 | `scripts/build_research_dashboard.py` | 删 `index_quotes` 取数、`stockIndices` 字段、`build_stock_rows()`、`index_quote_history()` |
+| 保证金报告 | `scripts/generate_margin_weighted_seat_report.py` | 删 `stock_index_frame/rows()`、`INDEX_NAMES`、`INDEX_FUTURE_SYMBOLS`、`main()` 中 4 处股指计算与 2 份 CSV 产出、`build_html()` 形参；`build_resonance()` 加空输入短路（修 KeyError） |
+| 前端 HTML | `web/research_dashboard/index.html` | 删「七 股指观察」整块；序号 八→七 |
+| 前端 JS | `web/research_dashboard/app.js` | 删 `renderStockIndices()` 及调用、状态行股指计数、CTA 文案股指计数 |
+| 前端 CSS | `web/research_dashboard/styles-v2.css` | 拆共享选择器，删 6 处 `.index-*` 样式与响应式项 |
+| 趋势动物 | `scripts/fetch_trend_animal_snapshot.py` | `INDEX_ITEMS` 置空；成本/计数不再计入股指；保留循环体备恢复 |
+| CTA demo | `scripts/build_cta_factor_demo.py` | 删 `cta_items()` 股指分支、`seat_components()` 的 `ctaIndex` 死分支、两条失效断言 |
+| 测试 | `tests/test_cta_factor_demo.py`、`tests/test_research_dashboard_fundamentals.py` | 删 2 个股指专项用例（50→48 项） |
+| 规则层 | `AGENTS.md` | L41/42/54/56/57/96 六处按"股指已取消"改写 |
+
+### 有意保留（非残留）
+- `EXCLUDED_FINANCIAL_SYMBOLS = {"IC","IF","IH","IM","T","TF","TL","TS"}`（`build_research_dashboard.py`）
+  → 商品池的**真正保证**，股指/国债永不混入。
+- `app.js` L164/170 净流入与席位过滤（注释已改为"防御性剔除股指/国债"）。
+- `generate_margin_weighted_seat_report.py` 的 04「A 股社区情绪」独立成节
+  → 原先挂在股指板块下，现剥离独立，内容未删。
+- 日报正文中"股指与国债不参与"的说明文案（两处）——准确描述排除口径，保留。
+
+### 验证结果（2026-09-22）
+- `compileall scripts tests` 通过；`unittest` **48 项全通过**；`node --check app.js` 通过；`node --test` 2/2 通过
+- `build_cta_factor_demo.py` 独立跑通
+- `check_public_artifacts.py` → `Public artifacts verified: 64 dates, latest 20260922`
+- 9/22 快照复核：`stockIndices` 键**已消失**；58 品种、8 个商品板块
+  （农副软商/家人品种/有色金属/油化工/油脂油料/谷物饲料/贵金属/黑色系）；
+  `marketFlow.return10d` 与 `openInterestChange` 各 **56/58 填充**
+- `index.html` 中「股指」仅剩 2 处排除口径说明文案，`IH/IF/IC/IM`/`stockIndex` 计数均为 0

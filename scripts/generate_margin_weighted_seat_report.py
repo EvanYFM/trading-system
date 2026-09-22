@@ -38,16 +38,6 @@ GROUPS = {
     "家人": FAMILY_BROKERS,
 }
 
-INDEX_NAMES = {
-    "IH": "上证50",
-    "IF": "沪深300",
-    "IC": "中证500",
-    "IM": "中证1000",
-    "STAR50": "科创50",
-    "GEM50": "创业板50",
-}
-INDEX_FUTURE_SYMBOLS = {"IH", "IF", "IC", "IM"}
-
 AMOUNT_FIELDS = [
     "add_long_amount",
     "reduce_long_amount",
@@ -575,101 +565,6 @@ def trend_temperature_rows(trend_frame: pd.DataFrame, limit: int = 24) -> str:
     return "\n".join(rows)
 
 
-def stock_index_frame(index_resonance: pd.DataFrame, trend: pd.DataFrame) -> pd.DataFrame:
-    base = pd.DataFrame(
-        [{"symbol": symbol, "variety": INDEX_NAMES[symbol]} for symbol in ["IH", "IF", "IC", "IM"]]
-    )
-    amount_cols = [
-        "symbol",
-        "combined_amount_signal",
-        "institutional_amount_score",
-        "family_reverse_amount_score",
-        "resonance_label",
-    ]
-    if not index_resonance.empty:
-        available = [col for col in amount_cols if col in index_resonance.columns]
-        base = base.merge(index_resonance[available], on="symbol", how="left")
-
-    trend_cols = [
-        "symbol",
-        "temperature",
-        "strength",
-        "trend_stage",
-        "trend_sign",
-        "return_1d",
-        "snapshot_date",
-        "source",
-    ]
-    index_trend = pd.DataFrame(columns=trend_cols)
-    if not trend.empty:
-        index_trend = trend[trend["symbol"].isin(INDEX_NAMES)].copy()
-        for col in trend_cols:
-            if col not in index_trend.columns:
-                index_trend[col] = ""
-        index_trend = index_trend[trend_cols].drop_duplicates("symbol", keep="last")
-        extra = index_trend[index_trend["symbol"].isin(["STAR50", "GEM50"])][["symbol"]].copy()
-        if not extra.empty:
-            extra["variety"] = extra["symbol"].map(INDEX_NAMES)
-            base = pd.concat([base, extra], ignore_index=True).drop_duplicates("symbol", keep="first")
-        base = base.merge(index_trend, on="symbol", how="left")
-
-    for col in ["combined_amount_signal", "institutional_amount_score", "family_reverse_amount_score"]:
-        if col not in base.columns:
-            base[col] = 0
-        base[col] = pd.to_numeric(base[col], errors="coerce")
-    for col in ["temperature", "trend_stage", "snapshot_date", "source", "resonance_label"]:
-        if col not in base.columns:
-            base[col] = ""
-        base[col] = base[col].fillna("")
-    if "trend_sign" not in base.columns:
-        base["trend_sign"] = 0
-    base["trend_sign"] = pd.to_numeric(base["trend_sign"], errors="coerce").fillna(0)
-    return base
-
-
-def stock_index_rows(index_frame: pd.DataFrame) -> str:
-    if index_frame.empty:
-        return '<tr><td colspan="8" class="muted-text">暂无股指观察数据。</td></tr>'
-    max_money = max(index_frame["combined_amount_signal"].abs().max(skipna=True) or 0, 1)
-    rows = []
-    for _, row in index_frame.iterrows():
-        has_seat = row["symbol"] in INDEX_FUTURE_SYMBOLS and pd.notna(row["combined_amount_signal"])
-        money = float(row["combined_amount_signal"]) if has_seat else 0
-        money_html = (
-            f"{signed_amount_bar(money, max_money)}<span class=\"{direction_class(money)}\">{money_yi(money)}</span>"
-            if has_seat
-            else '<span class="muted-text">无对应股指期货席位</span>'
-        )
-        temp = str(row.get("temperature", "") or "")
-        temp_html = (
-            f'<span class="trend-temp {trend_class(temp)}">{html.escape(temp)}</span><span>{html.escape(str(row.get("trend_stage", "") or "-"))}</span>'
-            if temp
-            else '<span class="muted-text">趋势数据未更新</span>'
-        )
-        ret = row.get("return_1d", "")
-        ret_text = f"{float(ret):+.6f}" if pd.notna(ret) and str(ret) != "" else "-"
-        relation = "未验证"
-        relation_cls = "flat"
-        if temp and has_seat and sign(money):
-            relation = "资金顺势" if sign(money) == int(row.get("trend_sign", 0)) else "资金逆势"
-            relation_cls = direction_class(money) if relation == "资金顺势" else "gold"
-        rows.append(
-            f"""
-            <tr>
-              <td>{name_code(row['variety'], row['symbol'])}</td>
-              <td>{money_html}</td>
-              <td class="num {direction_class(row.get('institutional_amount_score', 0) if pd.notna(row.get('institutional_amount_score', 0)) else 0)}">{money_yi(row['institutional_amount_score']) if pd.notna(row.get('institutional_amount_score')) else '-'}</td>
-              <td class="num {direction_class(row.get('family_reverse_amount_score', 0) if pd.notna(row.get('family_reverse_amount_score', 0)) else 0)}">{money_yi(row['family_reverse_amount_score']) if pd.notna(row.get('family_reverse_amount_score')) else '-'}</td>
-              <td>{temp_html}</td>
-              <td class="num">{ret_text}<span>Trend Animal API 原值</span></td>
-              <td><span class="pill {relation_cls}">{relation}</span></td>
-              <td>{html.escape(str(row.get('snapshot_date', '') or '-'))}</td>
-            </tr>
-            """
-        )
-    return "\n".join(rows)
-
-
 def load_equity_sentiment_summary() -> dict:
     path = ROOT / "data" / f"zsxq_equity_sentiment_summary_{RUN_DATE}.json"
     if not path.exists():
@@ -869,6 +764,18 @@ def prefix_summary(summary: pd.DataFrame, prefix: str) -> pd.DataFrame:
 
 
 def build_resonance(domestic: pd.DataFrame, foreign: pd.DataFrame, family: pd.DataFrame) -> pd.DataFrame:
+    # 空输入短路：三方全空时，后续 outer merge 会产出缺数值列的空壳 DataFrame，
+    # classify/apply 无法派生 triple_resonance 等列，sort_values 将抛 KeyError。
+    # 此处返回带完整列定义的空表，调用方可用 .empty 判断降级。
+    if domestic.empty and foreign.empty and family.empty:
+        return pd.DataFrame(
+            columns=[
+                "variety", "symbol",
+                "domestic_foreign_same", "family_reverse_resonance", "triple_resonance",
+                "resonance_label", "resonance_strength_amount", "signal_dir",
+                "sector", "sector_rank",
+            ]
+        )
     merged = prefix_summary(domestic, "domestic").merge(prefix_summary(foreign, "foreign"), on=["variety", "symbol"], how="outer")
     merged = merged.merge(prefix_summary(family, "family"), on=["variety", "symbol"], how="outer")
 
@@ -1247,7 +1154,6 @@ def build_html(
     family: pd.DataFrame,
     broker_summary: pd.DataFrame,
     resonance: pd.DataFrame,
-    index_resonance: pd.DataFrame,
     position_source: str,
 ) -> str:
     dates = sorted(str(d) for d in fetch_status.get("date", pd.Series(dtype=str)).dropna().unique() if str(d))
@@ -1268,7 +1174,6 @@ def build_html(
     same_count = int(resonance["domestic_foreign_same"].sum()) if not resonance.empty else 0
     family_reverse_count = int(resonance["family_reverse_resonance"].sum()) if not resonance.empty else 0
     trend_frame = trend_signal_frame(resonance, trend_temperature)
-    index_frame = stock_index_frame(index_resonance, trend_temperature)
     equity_sentiment = load_equity_sentiment_summary()
 
     css = """
@@ -1338,12 +1243,7 @@ def build_html(
   </section>
 
   <section class="section">
-    <div class="section-title"><em>04</em><h2>股指资金与趋势观察</h2><span>本板块独立于商品统计；四个股指期货展示三方净保证金变化，科创50/创业板50仅在趋势 API 可检索时展示</span></div>
-    <div class="table-scroll"><table>
-      <thead><tr><th>指数</th><th>三方净资金流</th><th class="num">机构合计</th><th class="num">家人反向</th><th>趋势温度</th><th class="num">当日涨跌</th><th>资金 / 趋势</th><th>数据日</th></tr></thead>
-      <tbody>{stock_index_rows(index_frame)}</tbody>
-    </table></div>
-    <div class="analysis-box"><p class="hint">三方净资金流 = 内资 + 外资 - 家人席位。Trend Animal 官方文档未明确 return1d 的展示单位，因此当日涨跌保留接口原值，不擅自换算为百分比。</p></div>
+    <div class="section-title"><em>04</em><h2>A 股社区情绪</h2><span>知识星球当日样本；社区事实与规则化风险偏好判断分列，不等同于股指涨跌预测</span></div>
     {equity_sentiment_panel(equity_sentiment)}
   </section>
 
@@ -1401,24 +1301,14 @@ def main() -> None:
     trend_temperature, trend_status = load_trend_temperature()
     raw_rows, fetch_status, position_source = fetch_position_rows()
     raw_rows = drop_placeholder_seat_boards(raw_rows)
-    raw_symbols = raw_rows.get("symbol", pd.Series(dtype=str)).astype(str).str.upper()
-    index_rows = raw_rows[raw_symbols.isin(INDEX_FUTURE_SYMBOLS)].copy()
     rows = BASE.filter_commodity_rows(raw_rows)
     rows = add_flow_and_amounts(rows, margin_ref)
-    index_rows = add_flow_and_amounts(index_rows, margin_ref)
 
     domestic = summarize_group(rows, "内资")
     foreign = summarize_group(rows, "外资")
     family = summarize_group(rows, "家人")
     broker_summary = summarize_broker(rows)
     resonance = build_resonance(domestic, foreign, family)
-
-    index_domestic = summarize_group(index_rows, "内资")
-    index_foreign = summarize_group(index_rows, "外资")
-    index_family = summarize_group(index_rows, "家人")
-    index_resonance = build_resonance(index_domestic, index_foreign, index_family)
-    if not index_resonance.empty:
-        index_resonance["variety"] = index_resonance["symbol"].map(INDEX_NAMES).fillna(index_resonance["variety"])
 
     rows.to_csv(DATA_DIR / "amount_contract_rows.csv", index=False, encoding="utf-8-sig")
     fetch_status.to_csv(DATA_DIR / "fetch_status.csv", index=False, encoding="utf-8-sig")
@@ -1430,11 +1320,9 @@ def main() -> None:
     family.to_csv(DATA_DIR / "family_amount_summary.csv", index=False, encoding="utf-8-sig")
     broker_summary.to_csv(DATA_DIR / "broker_amount_summary.csv", index=False, encoding="utf-8-sig")
     resonance.to_csv(DATA_DIR / "institutional_amount_resonance.csv", index=False, encoding="utf-8-sig")
-    index_rows.to_csv(DATA_DIR / "stock_index_amount_contract_rows.csv", index=False, encoding="utf-8-sig")
-    index_resonance.to_csv(DATA_DIR / "stock_index_amount_resonance.csv", index=False, encoding="utf-8-sig")
 
     if WRITE_REPORT_HTML:
-        html_text = build_html(rows, fetch_status, margin_status, trend_temperature, trend_status, domestic, foreign, family, broker_summary, resonance, index_resonance, position_source)
+        html_text = build_html(rows, fetch_status, margin_status, trend_temperature, trend_status, domestic, foreign, family, broker_summary, resonance, position_source)
         (OUT_DIR / "report.html").write_text(html_text, encoding="utf-8")
 
     used_symbols = rows["symbol"].nunique() if not rows.empty else 0

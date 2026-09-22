@@ -203,25 +203,11 @@ def build_precious_metals_4d(rows: list[dict], macro: dict, report_date: str) ->
 
 
 def cta_items(snapshot: dict) -> list[dict]:
-    commodities = [item for item in snapshot.get("instruments", []) if item.get("symbol") not in EXCLUDED]
-    indices = [
-        {
-            **item,
-            "sector": "股指",
-            "margin": {"perLot": 1},
-            "resonance": {},
-            "fundamentals": {},
-            "ctaIndex": True,
-        }
-        for item in snapshot.get("stockIndices", [])
-        if item.get("symbol") in {"IH", "IF", "IC", "IM"} and item.get("hasFuturesFlow")
-    ]
-    return commodities + indices
+    # 股指板块已取消（2026-09-22）：快照不再产出 stockIndices，只评商品池。
+    return [item for item in snapshot.get("instruments", []) if item.get("symbol") not in EXCLUDED]
 
 
 def seat_components(item: dict, loss_rows: dict[str, dict[str, float]]) -> tuple[dict[str, float], dict[str, float]]:
-    if item.get("ctaIndex"):
-        return item.get("stockComponents") or {}, item.get("flowComponents") or {}
     groups = item.get("groups") or {}
     loss = loss_rows.get(item["symbol"], {})
     family = groups.get("family") or {}
@@ -406,9 +392,8 @@ def main() -> None:
     report_date = snapshots[-1]["date"]
     rows = build_rows(snapshots, load_loss_rows(report_date), load_option_rows(report_date))
     assert rows and all(-100 <= row["score"] <= 100 for row in rows)
-    assert not ({row["symbol"] for row in rows} & (EXCLUDED - {"IC", "IF", "IH", "IM"}))
-    assert {row["symbol"] for row in rows if row["sector"] == "股指"} == {"IC", "IF", "IH", "IM"}
-    assert all(row["sector"] == "股指" or "亏损机构反向" in row["evidence"]["seat"] for row in rows)
+    assert not ({row["symbol"] for row in rows} & EXCLUDED)
+    assert all("亏损机构反向" in row["evidence"]["seat"] for row in rows)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     target = OUTPUT_DIR / "index.html"
     target.write_text(render_html(report_date, rows), encoding="utf-8")

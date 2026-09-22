@@ -325,22 +325,6 @@ def market_history(rows: list[dict[str, str]], report_date: str, value_fields: t
     return indexed
 
 
-def index_quote_history(rows: list[dict[str, str]], report_date: str) -> dict[str, dict[str, object]]:
-    histories = market_history(rows, report_date, ("close", "change_pct"))
-    result: dict[str, dict[str, object]] = {}
-    iso_date = f"{report_date[:4]}-{report_date[4:6]}-{report_date[6:]}"
-    for symbol, items in histories.items():
-        latest = items[-1]
-        result[symbol] = {
-            "close": latest.get("close"),
-            "changePct": latest.get("change_pct"),
-            "sourceDate": latest.get("sourceDate", ""),
-            "fresh": latest.get("sourceDate") == iso_date,
-            "source": "东方财富指数日线",
-        }
-    return result
-
-
 def build_broker_rankings(
     rows: list[dict[str, str]], main_contracts: dict[str, str] | None = None
 ) -> dict[str, dict[str, list[dict[str, object]]]]:
@@ -513,64 +497,6 @@ def build_instrument(
         },
         "wuxingSeasonality": wuxing_seasonality,
     }
-
-
-def build_stock_rows(
-    rows: list[dict[str, str]],
-    trends: dict[str, dict[str, object]],
-    index_quotes: dict[str, dict[str, object]],
-    ths_markets: dict[tuple[str, str], dict[str, object]],
-) -> list[dict[str, object]]:
-    result = []
-    seen: set[str] = set()
-    for row in rows:
-        symbol = row.get("symbol", "").upper()
-        if symbol not in {"IH", "IF", "IC", "IM"}:
-            continue
-        seen.add(symbol)
-        ths_market = select_ths_market(ths_markets, symbol, row.get("domestic_margin_contract", ""))
-        result.append(
-            {
-                "variety": row.get("variety", ""),
-                "symbol": symbol,
-                "direction": row.get("signal_dir", "中性"),
-                "amountSignal": number(row.get("combined_amount_signal")),
-                "domestic": number(row.get("domestic_amount_score")),
-                "foreign": number(row.get("foreign_amount_score")),
-                "familyReverse": -number(row.get("family_amount_score")),
-                "trend": trends.get(symbol),
-                "quote": ths_market["quote"] if ths_market else index_quotes.get(symbol),
-                "marketFlow": ths_market["marketFlow"] if ths_market else None,
-                "stockComponents": {
-                    "机构": number(row.get("domestic_long_pos_amount")) - number(row.get("domestic_short_pos_amount")),
-                    "外资": number(row.get("foreign_long_pos_amount")) - number(row.get("foreign_short_pos_amount")),
-                    "家人反向": number(row.get("family_short_pos_amount")) - number(row.get("family_long_pos_amount")),
-                },
-                "flowComponents": {
-                    "机构": number(row.get("domestic_amount_score")),
-                    "外资": number(row.get("foreign_amount_score")),
-                    "家人反向": -number(row.get("family_amount_score")),
-                },
-                "hasFuturesFlow": True,
-            }
-        )
-    for symbol, variety in (("STAR50", "科创50"), ("GEM50", "创业板50")):
-        if symbol not in seen:
-            result.append(
-                {
-                    "variety": variety,
-                    "symbol": symbol,
-                    "direction": "观察",
-                    "amountSignal": None,
-                    "domestic": None,
-                    "foreign": None,
-                    "familyReverse": None,
-                    "trend": trends.get(symbol),
-                    "quote": index_quotes.get(symbol),
-                    "hasFuturesFlow": False,
-                }
-            )
-    return result
 
 
 def build_sentiment(report_date: str) -> dict[str, object]:
@@ -841,11 +767,9 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     wuxing_results = wuxing_payload.get("instruments", {}) if isinstance(wuxing_payload, dict) else {}
     basis_file = latest_dated_file("futures_basis_history_*.csv", report_date)
     warehouse_file = latest_dated_file("eastmoney_warehouse_receipts_*.csv", report_date)
-    index_quote_file = latest_dated_file("eastmoney_index_quotes_*.csv", report_date)
     mysteel_fact_file = latest_dated_file("mysteel_fundamental_facts_*.csv", report_date)
     basis_by_symbol = market_history(read_csv(basis_file) if basis_file else [], report_date, ("spot_price", "main_price", "basis", "basis_pct"))
     warehouse_by_symbol = market_history(read_csv(warehouse_file) if warehouse_file else [], report_date, ("warehouse_receipt", "change"))
-    index_quotes = index_quote_history(read_csv(index_quote_file) if index_quote_file else [], report_date)
     contract_rows = read_csv(institutional_dir / "contract_rows.csv")
     broker_groups = {row.get("broker", ""): row.get("group", "") for row in contract_rows if row.get("broker")}
     full_position_rows = load_position_rows(report_date)
@@ -1036,7 +960,6 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         "seatFlow": build_seat_flow(report_date),
         "instruments": instruments,
         "weather": build_weather(read_csv(institutional_dir / "agri_weather_risk.csv")),
-        "stockIndices": build_stock_rows(read_csv(amount_dir / "stock_index_amount_resonance.csv"), trends, index_quotes, ths_markets),
         "equitySentiment": build_sentiment(report_date),
     }
 

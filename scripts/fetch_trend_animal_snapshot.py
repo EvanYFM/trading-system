@@ -39,14 +39,7 @@ FOCUS_ITEMS = [
     ("RU", "天然橡胶", "天然橡胶"),
 ]
 
-INDEX_ITEMS = [
-    ("IH", "上证50", "上证50"),
-    ("IF", "沪深300", "沪深300"),
-    ("IC", "中证500", "中证500"),
-    ("IM", "中证1000", "中证1000"),
-    ("STAR50", "科创50", "科创50"),
-    ("GEM50", "创业板50", "创业板50"),
-]
+INDEX_ITEMS: list[tuple[str, str, str]] = []  # 股指板块已取消（2026-09-22），不再抓取
 
 # These are the smallest fields needed for the report's trend-temperature and
 # right-side interpretation.  Their current cost is read from the API at run
@@ -188,6 +181,7 @@ def main() -> None:
         selected.append({"symbol": symbol, "display_name": display_name, "report_scope": "commodity", **match})
 
     status_by_asset = {str(item.get("asset", "")): item for item in update_status.get("data", [])}
+    # 股指板块已取消（2026-09-22），INDEX_ITEMS 为空；保留循环以便日后恢复
     for symbol, display_name, keyword in INDEX_ITEMS:
         pause()
         found = api_get("searchTicker", keyword=keyword).get("data", [])
@@ -201,7 +195,7 @@ def main() -> None:
             continue
         selected.append({"symbol": symbol, "display_name": display_name, "report_scope": "stock_index", **match})
 
-    estimated_cost = len(selected) * per_row_cost + (len(FOCUS_ITEMS) + len(INDEX_ITEMS)) * 0.01
+    estimated_cost = len(selected) * per_row_cost + len(FOCUS_ITEMS) * 0.01
     if not selected:
         raise RuntimeError("No focus commodity futures could be resolved by searchTicker.")
 
@@ -280,7 +274,7 @@ def main() -> None:
     )
     print(f"trend snapshot: {output}")
     print(f"status: {status_output}")
-    print(f"resolved: {len(rows)}/{len(FOCUS_ITEMS) + len(INDEX_ITEMS)}")
+    print(f"resolved: {len(rows)}/{len(FOCUS_ITEMS)}")
     print(f"estimated cost: {estimated_cost:.3f} yuan")
     if cost_alert:
         print("TREND_API_DAILY_COST_ALERT: today's API spend exceeded the configured threshold.")
