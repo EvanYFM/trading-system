@@ -2,10 +2,10 @@
 
 1. 检查工作树并保留用户修改，在干净状态fetch/pull远端main。使用北京时间报告日，休市日不伪造当日数据。
 2. 按AGENTS既定来源获取同日行情、席位、保证金、趋势、技术、基本面。席位需同日精确主力净多/净空证据；缺失留空并说明。截图资金流只使用用户当日截图。
-3. 保持公开仓最新检出位于源码仓同级 `../futures-workstation`；构建会从其 `data/snapshots` 补回缺失历史文件。设REPORT_DATE，运行build_research_dashboard.py，只生成目标日。已有目标快照默认拒绝覆盖，确需修订时先比较差异再显式设置REBUILD_SNAPSHOT=1。
-4. 编译Python，运行全部unittest及 `node --test tests/journal-sync.test.js`，检查app.js语法。运行 `python scripts/check_public_artifacts.py output/research_dashboard --previous-meta ../futures-workstation/data/dashboard-meta.json`。
+3. 保持公开仓最新检出位于源码仓同级 `../futures-workstation-deploy2`（目录名以实际检出为准，勿写死为 `../futures-workstation`——该名从未存在，照抄会 `FileNotFoundError`）；构建会从其 `data/snapshots` 补回缺失历史文件。设REPORT_DATE，运行build_research_dashboard.py，只生成目标日。已有目标快照默认拒绝覆盖，确需修订时先比较差异再显式设置REBUILD_SNAPSHOT=1。
+4. 编译Python，运行全部unittest及 `node --test tests/journal-sync.test.js`，检查app.js语法。运行 `python scripts/check_public_artifacts.py output/research_dashboard --previous-meta ../futures-workstation-deploy2/data/dashboard-meta.json`。
 5. 只发布静态前端、公开数据与快照、manifest及必要检查脚本。禁止复制imported、个人journal、Token/Cookie、账号状态或本机配置。公开前核实源码仓和个人数据仓是否真正private。
-6. 提交源码；将验证通过的静态产物同步公开仓，保留历史快照与已有CI，推送后核验Pages最新日期和59商品/63CTA、席位证据及历史切换。不能以CI绿色替代线上核验。
+6. 提交源码；将验证通过的静态产物同步公开仓，保留历史快照与已有CI，推送后核验Pages最新日期、当日品种数/CTA数、席位证据及历史切换。不能以CI绿色替代线上核验。**品种数随宇宙调整变化（如 2026-09-22 取消股指、SC/EC quote-only），不要写死为固定值**——以当日 `dashboard-meta.json` 与快照 `instruments` 长度为准。
 
 期货既有57份快照已重新统一索引；已修正meta和manifest，移除整包及旧lite包；备用读取也改为manifest+单日快照。v2的49个Python测试已通过，不再保留已知失败断言。
 
@@ -317,3 +317,23 @@ tdx 时期修复的两个 bug 依然有效：① 交割月判定用 (年,月) �
   （农副软商/家人品种/有色金属/油化工/油脂油料/谷物饲料/贵金属/黑色系）；
   `marketFlow.return10d` 与 `openInterestChange` 各 **56/58 填充**
 - `index.html` 中「股指」仅剩 2 处排除口径说明文案，`IH/IF/IC/IM`/`stockIndex` 计数均为 0
+
+## 2026-09-23 执行记录（WorkBuddy）
+
+- 全流程发布：**58 品种 / 58 CTA**、行情与席位同源繁微 Fiona、保证金覆盖 59/59、seatFlow 8/8、技术面 6/6、weather 16 条、社区情绪 48 样本、48 单测全过、`node --test` 2/2、`check_public_artifacts` 65 dates latest 20260923。源仓 `b88a527`、公开仓 `c9b63f6`。
+- **修复回归：SC/EC 行情空白**（9/22 Fiona 迁移引入，详见下条）。SC 688.10 -4.04%、EC 2225.5 +1.21% 已恢复上线。
+- **趋势动物 9/23 数据缺失**：`getUpdateStatus` 的「商品期货」`asOfDate` 仍为 2026-09-22，脚本陈旧护栏主动跳过快照抓取（未产生 `trend_temperature_20260923.csv`）。按规则留空、不沿用旧日值 → 快照 `trendResonance` 为 0，保证金报告「趋势温度与资金共振」模块当日降级。上游更新后可重跑该脚本并 `REBUILD_SNAPSHOT=1` 重建同日。
+- `keyEvents` 为 0（当日无关键事件）；`tide` 4、`tripleResonance` 12、`sectorSummary` 8、`brokerHighlights` 3。
+- 席位回退 2 例：RU 活跃合约 RU2610 无当日数据 → 回退 RU2701；SP 同理回退 SP2611（均为脚本既有行为，已 info 提示）。
+
+### SC/EC 行情回归修复（2026-09-23）
+
+**症状**：SC（原油）、EC（集运欧线）快照 `quote` 恒为 `null`，其中 EC 是既定重点品种。9/23 排查确认始于 9/22 Fiona 迁移。
+
+**根因**：9/22 迁移把 SC/EC 写入 `fetch_fiona_market_quotes.py` 的 `EXCLUDED_SYMBOLS`，行情宇宙缩到 56 品种、两个 CSV 都不含二者；但 `build_research_dashboard.py` 的 `QUOTE_ONLY_VARIETIES` 仍收录 SC/EC，其取值回退链 `ths_main_quotes → fiona_main_quotes` 全落空 → `quote` 与 `marketFlow` 双双为 null。迁移前行情来自 qhkch 全量概览（81 品种），故此前无此问题。
+
+**修复**：把 SC/EC 移出行情脚本的 `EXCLUDED_SYMBOLS`（二者无席位页但**有行情**）。席位脚本 `fetch_fiona_seat_rankings.py` **保持排除**——它不产出 SC/EC 是正确行为，两处排除集语义不同、不要互相同步。
+
+**验证**：行情宇宙 56 → 58；`fiona_main_quotes_20260923.csv` 与 `ths_main_quotes_20260923.csv` 各 58 行；快照 `instruments` 58 且 `quote.close`、`marketFlow.return10d` 缺口为 0；SC/EC 的 `brokerRanking` 仍为 `{"netLong": [], "netShort": []}`，未伪造席位。
+
+**遗留**：9/21、9/22 两份历史快照中 SC/EC 仍为空白（发布时已带此缺陷）。回填需以 `REPORT_DATE=20260921/22` 重跑行情脚本并 `REBUILD_SNAPSHOT=1` 重建，属重写已发布历史，**待用户确认后执行**。
