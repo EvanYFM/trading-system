@@ -44,7 +44,6 @@ QUOTE_ONLY_VARIETIES = {"SC": "原油", "EC": "欧线集运"}
 # broker 追踪页仍有真实持仓（国泰君安 3727/4521 等），ranking 用机构数据正常生成，
 # 证据 CSV（variety 板）无行属预期，豁免校验；排名恢复后移除。
 SEAT_BOARD_UNPUBLISHED = {"BZ"}
-ACTIVE_TEMPERATURES = {"温", "热", "沸", "凉", "寒", "冻"}
 BEIJING = ZoneInfo("Asia/Shanghai")
 
 
@@ -184,34 +183,6 @@ def discover_dates(prefix: str) -> set[str]:
 
 def row_index(rows: list[dict[str, str]]) -> dict[str, dict[str, str]]:
     return {row.get("symbol", "").upper(): row for row in rows if row.get("symbol")}
-
-
-def trend_index(rows: list[dict[str, str]], report_date: str) -> dict[str, dict[str, object]]:
-    indexed: dict[str, dict[str, object]] = {}
-    iso_date = f"{report_date[:4]}-{report_date[4:6]}-{report_date[6:]}"
-    for row in rows:
-        symbol = row.get("symbol", "").upper()
-        if not symbol:
-            continue
-        source_date = row.get("snapshot_date", "")
-        temperature = row.get("temperature", "")
-        stage = row.get("trend_stage", "") or row.get("trend_phase_curr", "")
-        indexed[symbol] = {
-            "temperature": temperature,
-            "strength": number(row.get("strength")),
-            "rank": number(row.get("trend_rank")),
-            "stage": stage,
-            "note": row.get("note", ""),
-            "source": row.get("source", ""),
-            "sourceDate": source_date,
-            "fresh": source_date == iso_date,
-            "return1d": number(row.get("return_1d")) if row.get("return_1d") not in (None, "") else None,
-            "returnUnit": "API原值",
-            "rightSide": flag(row.get("is_trend_right_side")),
-            "daysSinceEntry": number(row.get("days_since_trend_entry")) if row.get("days_since_trend_entry") not in (None, "") else None,
-            "active": temperature in ACTIVE_TEMPERATURES,
-        }
-    return indexed
 
 
 def quote_index(rows: list[dict[str, str]], report_date: str) -> dict[str, dict[str, object]]:
@@ -431,7 +402,6 @@ def group_values(row: dict[str, str], prefix: str) -> dict[str, float]:
 def build_instrument(
     amount_row: dict[str, str],
     hands_row: dict[str, str],
-    trend: dict[str, object] | None,
     quote: dict[str, object] | None,
     market_flow: dict[str, object] | None,
     broker_ranking: dict[str, list[dict[str, object]]] | None,
@@ -484,7 +454,6 @@ def build_instrument(
             "contract": amount_row.get("domestic_margin_contract", ""),
             "exchange": amount_row.get("domestic_exchange", ""),
         },
-        "trend": trend,
         "quote": quote,
         "marketFlow": market_flow,
         "brokerRanking": broker_ranking or {"netLong": [], "netShort": []},
@@ -666,11 +635,6 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     hands_by_symbol = row_index(hands_rows)
     fetch_rows = read_csv(institutional_dir / "fetch_status.csv")
     disclosure_dates = sorted({row.get("date", "") for row in fetch_rows if row.get("date")})
-    current_trend_file = ROOT / "data" / f"trend_temperature_{report_date}.csv"
-    fallback_trend_file = latest_dated_file("trend_temperature_*.csv", report_date)
-    trend_file = current_trend_file if current_trend_file.exists() else fallback_trend_file
-    trend_rows = read_csv(trend_file) if trend_file else read_csv(amount_dir / "trend_temperature_used.csv")
-    trends = trend_index(trend_rows, report_date)
     current_quote_file = ROOT / "data" / f"fiona_main_quotes_{report_date}.csv"
     if not current_quote_file.exists():
         current_quote_file = ROOT / "data" / f"tdx_main_quotes_{report_date}.csv"
@@ -745,7 +709,6 @@ def build_snapshot(report_date: str) -> dict[str, object]:
             build_instrument(
                 amount_row,
                 hands_by_symbol.get(symbol, {}),
-                trends.get(symbol),
                 ths_market["quote"] if ths_market else quotes.get(symbol),
                 ths_market["marketFlow"] if ths_market else None,
                 broker_rankings.get(symbol),
@@ -782,7 +745,6 @@ def build_snapshot(report_date: str) -> dict[str, object]:
             build_instrument(
                 {"symbol": symbol, "variety": variety, "sector": "油化工", "signal_dir": "中性"},
                 {},
-                trends.get(symbol),
                 ths_market["quote"] if ths_market else quotes.get(symbol),
                 ths_market["marketFlow"] if ths_market else None,
                 None,
@@ -822,7 +784,6 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     margin_source = margin_status[0] if margin_status else {}
     margin_by_symbol = {str(item["symbol"]): float(item["margin"]["perLot"]) for item in instruments}
     covered = sum(1 for item in instruments if item["margin"]["perLot"] > 0)
-    trend_fresh = sum(1 for item in instruments if item.get("trend") and item["trend"].get("fresh"))
     quote_fresh = sum(1 for item in instruments if item.get("quote") and item["quote"].get("fresh"))
     status_counts = defaultdict(int)
     for row in fetch_rows:
@@ -851,7 +812,6 @@ def build_snapshot(report_date: str) -> dict[str, object]:
             "strongestBullish": bullish[0] if bullish else None,
             "strongestBearish": bearish[0] if bearish else None,
             "marginCoverage": covered / len(instruments) if instruments else 0,
-            "trendFreshCount": trend_fresh,
             "quoteFreshCount": quote_fresh,
             "domesticForeignSameCount": sum(1 for item in instruments if item["resonance"]["domesticForeign"]),
             "familyReverseCount": sum(1 for item in instruments if item["resonance"]["familyReverse"]),
@@ -859,7 +819,6 @@ def build_snapshot(report_date: str) -> dict[str, object]:
             "fetchStatus": dict(status_counts),
             "marginSourceUpdate": margin_source.get("source_update", ""),
             "marginCacheNote": margin_source.get("note", ""),
-            "trendSourceFile": trend_file.name if trend_file else "",
             "quoteSourceFile": quote_file.name if quote_file else "",
             "thsSourceFile": ths_file.name if ths_file.exists() else "",
             "thsMarketCoveredCount": sum(1 for item in instruments if item.get("marketFlow")),
@@ -981,7 +940,6 @@ def main() -> None:
         "sourceFiles": {
             key: latest_summary.get(key, "")
             for key in (
-                "trendSourceFile",
                 "quoteSourceFile",
                 "thsSourceFile",
                 "basisSourceFile",
