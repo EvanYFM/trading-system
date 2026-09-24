@@ -129,6 +129,21 @@ def to_float(value: object) -> float | None:
         return None
 
 
+def pick(item: dict, *keys: str) -> object:
+    """按候选键顺序取第一个非空值。
+
+    Fiona 接口的列名会在中英文之间切换：get_futures_snapshot_quotes 用中文
+    （品种代码/交易日期/收盘价），而 get_futures_dominant_quotes 自 2026-09-24
+    起改用英文（underlying_symbol/date/close/open_interest）。只认一套键名会
+    静默丢掉全部行（2026-09-24 曾致 58/58 区间涨幅为空），故此处两套都认。
+    """
+    for key in keys:
+        value = item.get(key)
+        if value is not None and str(value).strip() != "":
+            return value
+    return None
+
+
 def workdays_back(end: str, days: int) -> str:
     """粗略回溯自然日（覆盖足够交易日，多取无妨）。"""
     when = datetime.strptime(end, "%Y%m%d") - timedelta(days=days)
@@ -175,18 +190,25 @@ def fetch_series(symbols: list[str], start: str, end: str) -> tuple[
             continue
         if block.get("truncated"):
             print(f"  [warn] 序列批次 {index} 被截断（total={block.get('total')}）")
-        for item in rows_as_dicts(block):
-            symbol = str(item.get("品种代码", "")).strip().upper()
-            day = re.sub(r"[^\d]", "", str(item.get("交易日期", "")))[:8]
-            close = to_float(item.get("收盘价"))
-            oi = to_float(item.get("持仓量"))
+        raw_rows = rows_as_dicts(block)
+        parsed = 0
+        for item in raw_rows:
+            symbol = str(pick(item, "品种代码", "underlying_symbol") or "").strip().upper()
+            day = re.sub(r"[^\d]", "", str(pick(item, "交易日期", "date") or ""))[:8]
+            close = to_float(pick(item, "收盘价", "close"))
+            oi = to_float(pick(item, "持仓量", "open_interest"))
             if not symbol or len(day) != 8:
                 continue
+            parsed += 1
             if close is not None:
                 closes.setdefault(symbol, []).append((day, close))
             if oi is not None:
                 ois.setdefault(symbol, []).append(oi)
-        print(f"  序列批次 {index}/{len(batches)}: {len(batch)} 品种")
+        # 接口返回了行却一行都没解析出来 = 列名口径变了，必须显式失败而不是静默产出空序列
+        if raw_rows and parsed == 0:
+            print(f"  [warn] 序列批次 {index} 返回 {len(raw_rows)} 行但解析为 0 行，"
+                  f"疑似接口列名变更，实际列: {list(raw_rows[0].keys())[:6]}")
+        print(f"  序列批次 {index}/{len(batches)}: {len(batch)} 品种 → 解析 {parsed} 行")
     for symbol in closes:
         closes[symbol].sort(key=lambda pair: pair[0])
     return closes, ois
