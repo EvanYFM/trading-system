@@ -499,29 +499,6 @@ def build_instrument(
     }
 
 
-def build_sentiment(report_date: str) -> dict[str, object]:
-    payload = read_json(ROOT / "data" / f"zsxq_equity_sentiment_summary_{report_date}.json")
-    if not payload:
-        return {"status": "unavailable", "dataDate": "", "fresh": False}
-    iso_date = f"{report_date[:4]}-{report_date[4:6]}-{report_date[6:]}"
-    return {
-        "status": payload.get("status", "unavailable"),
-        "source": payload.get("source", "知识星球·趋势小程序"),
-        "dataDate": payload.get("data_date", ""),
-        "fresh": payload.get("data_date", "") == iso_date,
-        "sampleCount": int(number(payload.get("sample_count"))),
-        "topicCount": int(number(payload.get("topic_count"))),
-        "commentCount": int(number(payload.get("comment_count"))),
-        "nickCount": int(number(payload.get("nick_count"))),
-        "score": number(payload.get("sentiment_score")),
-        "label": payload.get("sentiment_label", ""),
-        "confidence": payload.get("confidence", ""),
-        "communitySummary": payload.get("community_summary", ""),
-        "nickSummary": payload.get("nick_summary", ""),
-        "methodology": payload.get("methodology", ""),
-        "evidence": payload.get("evidence", [])[:4],
-    }
-
 
 def build_tide(instruments: list[dict[str, object]]) -> list[dict[str, object]]:
     buckets = {
@@ -551,61 +528,6 @@ def build_tide(instruments: list[dict[str, object]]) -> list[dict[str, object]]:
         bucket["count"] = len(bucket["items"])
         bucket["items"] = bucket["items"][:5]
     return [buckets[key] for key in ("inflowUp", "inflowDown", "outflowUp", "outflowDown")]
-
-
-def build_trend_resonance(instruments: list[dict[str, object]]) -> list[dict[str, object]]:
-    result = []
-    for item in instruments:
-        trend = item.get("trend") or {}
-        temperature = trend.get("temperature", "")
-        if temperature not in ACTIVE_TEMPERATURES:
-            continue
-        trend_sign = 1 if temperature in {"温", "热", "沸"} else -1
-        money_sign = 1 if float(item["amountSignal"]) > 0 else -1 if float(item["amountSignal"]) < 0 else 0
-        result.append(
-            {
-                "symbol": item["symbol"],
-                "variety": item["variety"],
-                "sector": item["sector"],
-                "temperature": temperature,
-                "strength": trend.get("strength", 0),
-                "stage": trend.get("stage", ""),
-                "rightSide": trend.get("rightSide", False),
-                "sourceDate": trend.get("sourceDate", ""),
-                "fresh": trend.get("fresh", False),
-                "amount": item["amountSignal"],
-                "hands": item["handsSignal"],
-                "relation": "资金顺势" if money_sign == trend_sign else "资金逆势" if money_sign else "资金未验证",
-                "watchlist": item.get("watchlist", False),
-            }
-        )
-    result.sort(key=lambda item: (not bool(item["watchlist"]), item["relation"] != "资金顺势", -abs(float(item["amount"]))))
-    return result
-
-
-def build_weather(rows: list[dict[str, str]]) -> list[dict[str, object]]:
-    severity = {"high": 3, "medium": 2, "low": 1}
-    ordered = sorted(
-        rows,
-        key=lambda row: (severity.get(row.get("risk_level", ""), 0), number(row.get("risk_score"))),
-        reverse=True,
-    )
-    return [
-        {
-            "window": row.get("alert_window", ""),
-            "date": row.get("alert_date", ""),
-            "sector": row.get("sector", ""),
-            "symbol": row.get("symbol", ""),
-            "variety": row.get("variety", ""),
-            "level": row.get("risk_level", ""),
-            "score": number(row.get("risk_score")),
-            "types": row.get("risk_types", ""),
-            "origins": row.get("origins", ""),
-            "reason": row.get("trigger_reason", ""),
-            "reflection": row.get("market_reflection", ""),
-        }
-        for row in ordered
-    ]
 
 
 def validate_seat_evidence(
@@ -955,12 +877,9 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         "tripleResonance": triples,
         "tide": build_tide(instruments),
         "keyEvents": key_events,
-        "trendResonance": build_trend_resonance(instruments),
         "brokerHighlights": build_broker_highlights(contract_rows, margin_by_symbol),
         "seatFlow": build_seat_flow(report_date),
         "instruments": instruments,
-        "weather": build_weather(read_csv(institutional_dir / "agri_weather_risk.csv")),
-        "equitySentiment": build_sentiment(report_date),
     }
 
 

@@ -1,7 +1,8 @@
 # 每日更新操作清单
 
 1. 检查工作树并保留用户修改，在干净状态fetch/pull远端main。使用北京时间报告日，休市日不伪造当日数据。
-2. 按AGENTS既定来源获取同日行情、席位、保证金、趋势、技术、基本面。席位需同日精确主力净多/净空证据；缺失留空并说明。截图资金流只使用用户当日截图。
+2. 按AGENTS既定来源获取同日**行情、席位、保证金、技术、基本面**五项。席位需同日精确主力净多/净空证据；缺失留空并说明。截图资金流只使用用户当日截图。
+   **不要再抓天气、趋势动物、知识星球社区情绪**（2026-09-24 用户确认）。这三项在每日交付链路上已无消费方：工作站的天气与社区情绪板块已取消，趋势数据连续 12 个交易日未进入快照。抓取它们只消耗 API 额度与时间，不产生任何上线内容。对应的 `fetch_qhk_weather_risk.py`、`fetch_trend_animal_snapshot.py`、`fetch_zsxq_equity_sentiment.py` 三个脚本保留在仓内供日后恢复，但**不属于日更流程**。
 3. 保持公开仓最新检出位于源码仓同级 `../futures-workstation-deploy2`（目录名以实际检出为准，勿写死为 `../futures-workstation`——该名从未存在，照抄会 `FileNotFoundError`）；构建会从其 `data/snapshots` 补回缺失历史文件。设REPORT_DATE，运行build_research_dashboard.py，只生成目标日。已有目标快照默认拒绝覆盖，确需修订时先比较差异再显式设置REBUILD_SNAPSHOT=1。
 4. 编译Python，运行全部unittest及 `node --test tests/journal-sync.test.js`，检查app.js语法。运行 `python scripts/check_public_artifacts.py output/research_dashboard --previous-meta ../futures-workstation-deploy2/data/dashboard-meta.json`。
 5. 只发布静态前端、公开数据与快照、manifest及必要检查脚本。禁止复制imported、个人journal、Token/Cookie、账号状态或本机配置。公开前核实源码仓和个人数据仓是否真正private。

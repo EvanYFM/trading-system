@@ -278,16 +278,6 @@ function renderBrokerHighlights() {
   }).join("");
 }
 
-function renderWeather() {
-  const rows = currentSnapshot().weather.slice(0, 7);
-  $("#weatherList").innerHTML = rows.length ? rows.map((item) => `<div class="weather-row">
-    <div><strong>${escapeHtml(item.variety)}</strong><br><small>${escapeHtml(item.window)} · ${escapeHtml(item.date)}</small></div>
-    <div><span class="risk-level ${escapeHtml(item.level)}">${item.level === "high" ? "高风险" : item.level === "medium" ? "中风险" : "低风险"}</span><br><small>${escapeHtml(item.origins)}</small></div>
-    <div class="weather-reason">${escapeHtml(item.types)} · ${escapeHtml(item.reason)}</div>
-    <div class="weather-reflection">盘面：${escapeHtml(item.reflection || "待验证")}</div>
-  </div>`).join("") : `<div class="detail-empty">该快照没有可用农业天气风险数据。</div>`;
-}
-
 function renderOverviewStatus() {
   const snapshot = currentSnapshot();
   const summary = snapshot.summary;
