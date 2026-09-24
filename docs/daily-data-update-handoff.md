@@ -350,3 +350,61 @@ tdx 时期修复的两个 bug 依然有效：① 交割月判定用 (年,月) �
 **易误删项**：`.trend-state*` 系列样式与 `trendStateByReturn()` 是**基于 5 日涨幅**的强弱标签（趋势极强/偏强/偏弱/极弱），与趋势动物无关，必须保留。CTA 因子中的 `trend: "量价趋势"` 同理。
 
 **验证边界**：本次只做了静态校验（compileall / unittest 54 / node --test 2 / node --check / CSS 花括号平衡 / AST 签名比对），**未做运行时渲染验证**——build 当日被郑商所席位发布延迟阻塞，待数据到位后随正式构建一并核验。
+
+## 2026-09-24 执行记录（WorkBuddy）
+
+- 全流程发布：**58 品种 / 58 CTA**、保证金覆盖 59/59、席位 56 品种（40 Fiona + 16 akshare 合并）、技术面 6/6、54 单测全过、`node --test` 2/2、`check_public_artifacts` 66 dates latest 20260924。源仓 `92a59ad`、公开仓 `9117395`。线上 `dates[0]=="20260924"`。
+- **停止抓取天气、趋势动物、社区情绪三项**（用户决定，详见「三项数据源退役」）。
+- **趋势动物 UI 全链路移除**（用户决定，详见「趋势动物 UI 全链路移除」）。
+- `keyEvents` 0、`tide` 4、`tripleResonance` 14、`sectorSummary` 8、`brokerHighlights` 3、`seatFlow` 4。
+
+### 修复：Fiona 主力日线接口列名切换（静默故障）
+
+**症状**：58/58 品种区间涨幅与日增仓全为空。
+**根因**：Fiona `get_futures_dominant_quotes` 当日把列名从中文切为英文（`品种代码/交易日期/收盘价/持仓量` → `underlying_symbol/date/close/open_interest`），`fetch_series` 只按中文键取值 → 12 批次全部解析 0 行 → 空序列 → `build_returns` 一律返回 None。**属静默失败：无异常、无告警，只产出空列。**
+**注意**：同一 MCP 的 `get_futures_snapshot_quotes` 与 `get_futures_member_positions` 仍为中文列名，故只改日线解析路径。
+**修复**（`a964051`）：新增 `pick(item, *keys)` 按候选键顺序取第一个非空值，中英文两套都认；新增护栏——接口返回了行却解析 0 行时打印 warn 并输出实际列名，把同类静默失败转为显式告警；补 `tests/test_fetch_fiona_market_quotes.py` 6 项回归测试（unittest 48 → 54）。
+
+### 席位回退路径：双源合并（首次启用）
+
+**触发**：郑商所（CZC）9/24 席位**交易所约 19:25 才发布**（常规 18:12 前后），远超常规；Fiona 到 19:30 仍未摄入 → Fiona 只覆盖 40/56 品种，缺整个郑商所 16 品种。
+
+**排查路径（确认不是抓取问题）**
+1. 合约代码正确——AP2701/SA2701 等在快照里都有 9/24 行情
+2. `akshare` 直连郑商所官方：9/23 与 9/22 各正常 122 合约，**9/24 为 0** → 交易所自身未发布
+3. 19:25 后 akshare 可取到 124 合约，但**Fiona 仍为 0** → 转为 Fiona 摄入滞后
+
+**回退源等价性验证（2026-09-23 同日对照，务必保留此证据）**
+| 验证项 | 结果 |
+|---|---|
+| 逐行数值（long_pos/short_pos/long_chg/short_chg） | **310/310 行 100% 一致**，最大差 0 |
+| 前 20 排名集合（多头） | **11/11 合约完全一致**（各 20/20 交集） |
+| 前 20 排名集合（空头） | **11/11 合约完全一致**（各 20/20 交集） |
+| 唯一差异 | 合约书写：Fiona `AP2701` vs akshare `AP701`（郑商所 3 位惯例） |
+
+结论：两者是同一份交易所官方前 20 数据，仅摄入路径不同。
+
+**执行步骤（可复用）**
+```bash
+# 1. 回退源抓取（AKSEAT_OUT_DIR 指定到临时目录，避免覆盖主源 data/）
+REPORT_DATE=YYYYMMDD AKSEAT_OUT_DIR=tmp/ak \
+  AKSEAT_CONTRACT_OVERRIDE="MA:MA2611,RM:RM2611,SM:SM2611" \
+  python scripts/fetch_akshare_seat_rankings.py
+cp tmp/ak/akshare_main_position_rows_YYYYMMDD.csv data/
+
+# 2. 合并（--symbols 必须显式列出要补的品种）
+REPORT_DATE=YYYYMMDD python scripts/merge_seat_rows_fallback.py \
+  --primary fiona --fallback akshare \
+  --symbols AP,CF,CJ,FG,MA,OI,PK,PX,RM,SA,SF,SH,SM,SR,TA,UR
+
+# 3. 用合并底表跑两份日报
+REPORT_DATE=YYYYMMDD SEAT_ROWS_SOURCE=fiona_plus_akshare REFETCH_POSITIONS=1 \
+  python scripts/generate_institutional_seat_report.py
+REPORT_DATE=YYYYMMDD SEAT_ROWS_SOURCE=fiona_plus_akshare REFETCH_POSITIONS=1 \
+  python scripts/generate_margin_weighted_seat_report.py
+```
+
+**三个必须注意的坑**
+1. **`--symbols` 必须显式指定**。两个源并非完全互补：akshare 还会多出商品池外品种（AD/BC/CY/OP/PF/PL/PR/RS）。全量并入会扩大下游按席位底表推导的品种宇宙，污染商品池。
+2. **换月期主力合约口径分歧**。akshare 按「前 20 持仓合计最大」选主力，权威主力来自行情源（按成交量）。9/24 实测 **MA/RM/SM 分歧**（akshare MA2701 vs 行情 MA2611），不覆盖会导致 build 的席位证据复核因合约不匹配失败。用 `AKSEAT_CONTRACT_OVERRIDE` 显式覆盖（接受 4 位写法，脚本自行转 3 位匹配）。
+3. **`load_position_rows` 优先级**。build 原先按固定列表先命中不完整的单源底表 → 16 个品种被判缺失。已改为优先匹配 `*_plus_*_main_position_rows_*.csv`。**合并产物必须排在单源之前。**
