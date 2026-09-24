@@ -138,8 +138,19 @@ def latest_dated_file(pattern: str, report_date: str) -> Path | None:
 
 
 def load_position_rows(report_date: str) -> list[dict[str, str]]:
-    """席位持仓行：优先繁微 Fiona（2026-09-22 起，单源覆盖四所、前20口径、约 6 次调用/天），
-    回退 akshare（本地三所）、tdx（旧 MCP 链路）、qhkch 经纪商页。"""
+    """席位持仓行：优先双源合并产物（现役源摄入滞后时的回退路径，
+    由 scripts/merge_seat_rows_fallback.py 生成，命名 <主源>_plus_<回退源>_main_position_rows_<date>.csv），
+    其次繁微 Fiona（2026-09-22 起，单源覆盖四所、前20口径、约 6 次调用/天），
+    回退 akshare（本地三所）、tdx（旧 MCP 链路）、qhkch 经纪商页。
+
+    合并产物必须排在单源之前：单源那份往往存在但不完整（如 2026-09-24 Fiona
+    缺整个郑商所 16 品种），若先命中它，席位证据复核会误判缺失。
+    """
+    merged = sorted((ROOT / "data").glob(f"*_plus_*_main_position_rows_{report_date}.csv"))
+    if len(merged) > 1:
+        print(f"[warn] 存在 {len(merged)} 个合并底表，取第一个: {merged[0].name}")
+    if merged:
+        return read_csv(merged[0])
     for name in (
         f"fiona_main_position_rows_{report_date}.csv",
         f"akshare_main_position_rows_{report_date}.csv",

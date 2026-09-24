@@ -44,6 +44,26 @@ OUT_DIR = Path(os.environ["AKSEAT_OUT_DIR"]) if os.environ.get("AKSEAT_OUT_DIR")
 MARGIN_REF = ROOT / "data" / "margin_reference.csv"
 MX_RAW_DIR = ROOT / "data" / "mx_raw"
 
+# 主力合约覆盖：SYM:CONTRACT 逗号分隔，CONTRACT 按 4 位写法（如 MA2611）。
+# 用途：本脚本按「前20持仓合计最大」选主力，而权威主力合约来自行情源（按成交量），
+# 换月期两者会分歧（2026-09-24 实测 MA/RM/SM 分歧）。当本脚本作为回退源补
+# 现役源的缺口时，必须显式覆盖成行情源的主力合约，否则 build 的席位证据复核
+# 会因合约不匹配而失败。
+CONTRACT_OVERRIDE_RAW = os.environ.get("AKSEAT_CONTRACT_OVERRIDE", "").strip()
+
+
+def parse_contract_override(text: str) -> dict[str, str]:
+    """'MA:MA2611,RM:RM2611' → {'MA': 'MA611', 'RM': 'RM611'}（转为郑商所 3 位写法）。"""
+    overrides: dict[str, str] = {}
+    for item in text.split(","):
+        item = item.strip()
+        if not item or ":" not in item:
+            continue
+        symbol, contract = (part.strip() for part in item.split(":", 1))
+        match = re.fullmatch(r"([A-Za-z]+)2(\d{3})", contract)
+        overrides[symbol.upper()] = f"{match.group(1)}{match.group(2)}" if match else contract
+    return overrides
+
 # 与 fetch_tdx_seat_rankings.py / fetch_seat_flow.py 保持同一份经纪商名单
 SEAT_FLOW_FOREIGN = ["高盛期货", "瑞银期货", "摩根大通"]
 SEAT_FLOW_DOMESTIC = ["国泰君安", "东证期货", "永安期货", "中财期货", "东吴期货"]
@@ -320,6 +340,15 @@ def main() -> None:
 
     targets = pick_main_by_rank(oi_sums, now_ym)
     print(f"[info] 主力合约（前20持仓合计最大）: {len(targets)} 品种")
+    overrides = parse_contract_override(CONTRACT_OVERRIDE_RAW)
+    for symbol, contract in overrides.items():
+        available = {c for (sym, c) in oi_sums if sym == symbol}
+        if contract not in available:
+            print(f"[warn] 覆盖失败 {symbol} → {contract}：该合约不在当日排行中"
+                  f"（可选 {','.join(sorted(available)) or '无'}）")
+            continue
+        print(f"[info] 合约覆盖 {symbol}: {targets.get(symbol, '-')} → {contract}")
+        targets[symbol] = contract
     nominal = load_nominal_value_per_lot()
 
     merged: dict[tuple[str, str], dict] = {}
