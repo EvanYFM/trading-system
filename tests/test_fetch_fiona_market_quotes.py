@@ -38,25 +38,27 @@ class FetchSeriesSchemaTests(unittest.TestCase):
             return fetch_series(["RB"], "20260901", "20260924")
 
     def test_parses_chinese_columns(self):
-        closes, ois = self._series(CHINESE_COLUMNS, [
+        closes, ois, day_rows = self._series(CHINESE_COLUMNS, [
             ["RB", "2026-09-23T00:00:00", 3113.0, 1607164.0],
             ["RB", "2026-09-24T00:00:00", 3118.0, 1615888.0],
         ])
 
         self.assertEqual(closes["RB"], [("20260923", 3113.0), ("20260924", 3118.0)])
         self.assertEqual(ois["RB"], [1607164.0, 1615888.0])
+        self.assertEqual(set(day_rows), {("RB", "20260923"), ("RB", "20260924")})
 
     def test_parses_english_columns(self):
-        closes, ois = self._series(ENGLISH_COLUMNS, [
+        closes, ois, day_rows = self._series(ENGLISH_COLUMNS, [
             ["RB", "2026-09-23T00:00:00", 3113.0, 1607164.0],
             ["RB", "2026-09-24T00:00:00", 3118.0, 1615888.0],
         ])
 
         self.assertEqual(closes["RB"], [("20260923", 3113.0), ("20260924", 3118.0)])
         self.assertEqual(ois["RB"], [1607164.0, 1615888.0])
+        self.assertEqual(day_rows[("RB", "20260924")]["close"], 3118.0)
 
     def test_sorts_rows_by_day_regardless_of_response_order(self):
-        closes, _ = self._series(ENGLISH_COLUMNS, [
+        closes, _, _ = self._series(ENGLISH_COLUMNS, [
             ["RB", "2026-09-24T00:00:00", 3118.0, 1615888.0],
             ["RB", "2026-09-23T00:00:00", 3113.0, 1607164.0],
         ])
@@ -64,10 +66,11 @@ class FetchSeriesSchemaTests(unittest.TestCase):
         self.assertEqual([day for day, _ in closes["RB"]], ["20260923", "20260924"])
 
     def test_unknown_schema_yields_empty_series(self):
-        closes, ois = self._series(["unexpected", "shape"], [["RB", "2026-09-24"]])
+        closes, ois, day_rows = self._series(["unexpected", "shape"], [["RB", "2026-09-24"]])
 
         self.assertEqual(closes, {})
         self.assertEqual(ois, {})
+        self.assertEqual(day_rows, {})
 
 
 if __name__ == "__main__":

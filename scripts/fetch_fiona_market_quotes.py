@@ -173,11 +173,18 @@ def build_returns(series: list[tuple[str, float]]) -> dict[str, float | None]:
 
 
 def fetch_series(symbols: list[str], start: str, end: str) -> tuple[
-    dict[str, list[tuple[str, float]]], dict[str, list[float]]
+    dict[str, list[tuple[str, float]]], dict[str, list[float]],
+    dict[tuple[str, str], dict],
 ]:
-    """按批拉主力日线，一次返回 (收盘价序列, 持仓量序列)——两者同源于同一响应。"""
+    """按批拉主力日线，一次返回 (收盘价序列, 持仓量序列, 逐日完整行)——三者同源于同一响应。
+
+    day_rows 以 (symbol, YYYYMMDD) 为键保留原始行，供快照非报告日时的历史回填使用：
+    快照接口（get_futures_snapshot_quotes）只返回最新时段，且不接受日期参数，
+    补历史日时它给出的是"未来时段"行情，绝不能写进当日 CSV。
+    """
     closes: dict[str, list[tuple[str, float]]] = {}
     ois: dict[str, list[float]] = {}
+    day_rows: dict[tuple[str, str], dict] = {}
     batches = [symbols[i:i + SYMBOLS_PER_SERIES_CALL] for i in range(0, len(symbols), SYMBOLS_PER_SERIES_CALL)]
     for index, batch in enumerate(batches, 1):
         try:
@@ -204,6 +211,7 @@ def fetch_series(symbols: list[str], start: str, end: str) -> tuple[
                 closes.setdefault(symbol, []).append((day, close))
             if oi is not None:
                 ois.setdefault(symbol, []).append(oi)
+            day_rows[(symbol, day)] = item
         # 接口返回了行却一行都没解析出来 = 列名口径变了，必须显式失败而不是静默产出空序列
         if raw_rows and parsed == 0:
             print(f"  [warn] 序列批次 {index} 返回 {len(raw_rows)} 行但解析为 0 行，"
@@ -211,7 +219,7 @@ def fetch_series(symbols: list[str], start: str, end: str) -> tuple[
         print(f"  序列批次 {index}/{len(batches)}: {len(batch)} 品种 → 解析 {parsed} 行")
     for symbol in closes:
         closes[symbol].sort(key=lambda pair: pair[0])
-    return closes, ois
+    return closes, ois, day_rows
 
 
 # ---------------------------------------------------------------- 主流程
@@ -243,27 +251,73 @@ def main() -> None:
     symbols = [s for s, _ in universe]
     print(f"[info] 宇宙内品种 {len(symbols)}")
 
-    series, oi_series = fetch_series(symbols, workdays_back(RUN_DATE, SERIES_LOOKBACK_DAYS), RUN_DATE)
+    series, oi_series, day_rows = fetch_series(symbols, workdays_back(RUN_DATE, SERIES_LOOKBACK_DAYS), RUN_DATE)
+
+    # 快照接口只返回最新时段且不接受日期参数：报告日不是快照的交易日期时，
+    # 快照行情属于"未来时段"，绝不能写进当日 CSV（2026-09-29 回填事故：
+    # 假期中补 9/29 拿到的是 9/30 行情，58/58 收盘价与 9/30 完全相同）。
+    # 此时改用主力日线序列回填——该接口按日期查询，字段覆盖快照所需全部列。
+    snap_dates = {re.sub(r"[^\d]", "", str(pick(item, "交易日期", "") or ""))[:8] for item in snap_rows}
+    series_fallback = RUN_DATE not in snap_dates
+    if series_fallback:
+        print(
+            f"[warn] 快照交易日期 {sorted(snap_dates)} ≠ 报告日 {RUN_DATE}"
+            "（快照仅返回最新时段）→ 行情改用主力日线序列回填"
+        )
 
     quote_rows: list[dict] = []
     ths_rows: list[dict] = []
     for symbol, item in universe:
-        contract = str(item.get("合约代码", "")).strip().upper()
-        close = to_float(item.get("收盘价"))
-        presettle = to_float(item.get("前结算价"))
-        change_pct = to_float(item.get("涨跌幅"))
-        change_amount = to_float(item.get("涨跌额"))
-        high = to_float(item.get("最高价"))
-        low = to_float(item.get("最低价"))
+        if series_fallback:
+            srow = day_rows.get((symbol, RUN_DATE))
+            if not srow:
+                print(f"[warn] {symbol}: 序列无 {RUN_DATE} 行情，跳过")
+                continue
+            contract = str(pick(srow, "主力合约代码", "dominant_id") or "").split(".")[0].strip().upper()
+            close = to_float(pick(srow, "收盘价", "close"))
+            presettle = to_float(pick(srow, "昨结算价", "prev_settlement"))
+            high = to_float(pick(srow, "最高价", "high"))
+            low = to_float(pick(srow, "最低价", "low"))
+            open_px = to_float(pick(srow, "开盘价", "open"))
+            volume = to_float(pick(srow, "成交量", "volume"))
+            turnover = to_float(pick(srow, "成交额", "total_turnover"))
+            open_interest = to_float(pick(srow, "持仓量", "open_interest"))
+            change_amount = round(close - presettle, 4) if (close is not None and presettle) else None
+            change_pct = (
+                round(change_amount / presettle * 100, 2)
+                if change_amount is not None and presettle else None
+            )
+            validation = "SERIES_DERIVED"
+            source_date = iso_date
+            quote_source = "繁微 Fiona 主力日线序列（快照非报告日，历史回填）"
+            quote_source_url = "fiona futures_market_data get_futures_dominant_quotes"
+            ths_source = "繁微 Fiona 主力日线序列（快照非报告日，历史回填）"
+        else:
+            contract = str(item.get("合约代码", "")).strip().upper()
+            close = to_float(item.get("收盘价"))
+            presettle = to_float(item.get("前结算价"))
+            change_pct = to_float(item.get("涨跌幅"))
+            change_amount = to_float(item.get("涨跌额"))
+            high = to_float(item.get("最高价"))
+            low = to_float(item.get("最低价"))
+            open_px = to_float(item.get("开盘价"))
+            volume = to_float(item.get("成交量"))
+            turnover = to_float(item.get("成交额"))
+            open_interest = to_float(item.get("持仓量"))
+            source_date = str(item.get("交易日期", iso_date))
+            quote_source = "繁微 Fiona 期货快照（活跃合约）"
+            quote_source_url = "fiona futures_market_data get_futures_snapshot_quotes"
+            ths_source = "繁微 Fiona（活跃合约，区间涨幅为主力日线）"
+            validation = "OK"
+            if change_pct is not None and change_amount is not None and presettle:
+                derived = change_amount / presettle * 100
+                validation = "FIONA_SETTLE_AGREES" if abs(derived - change_pct) <= 0.05 else "FIONA_SETTLE_DIFFERS"
+
         if close is None or close <= 0:
             print(f"[warn] {symbol}: 无有效收盘价，跳过")
             continue
         if presettle and change_amount is None:
             change_amount = round(close - presettle, 4)
-        validation = "OK"
-        if change_pct is not None and change_amount is not None and presettle:
-            derived = change_amount / presettle * 100
-            validation = "FIONA_SETTLE_AGREES" if abs(derived - change_pct) <= 0.05 else "FIONA_SETTLE_DIFFERS"
 
         amplitude = None
         if high is not None and low is not None and presettle:
@@ -275,19 +329,18 @@ def main() -> None:
             "variety": str(item.get("品种名称", "")).strip(),
             "contract": contract,
             "market": EXCHANGE_NAMES.get(exchange, exchange),
-            "source_date": str(item.get("交易日期", iso_date)),
-            "open": to_float(item.get("开盘价")), "high": high, "low": low, "close": close,
+            "source_date": source_date,
+            "open": open_px, "high": high, "low": low, "close": close,
             "change_pct": change_pct, "change_amount": change_amount,
-            "volume": to_float(item.get("成交量")), "turnover": to_float(item.get("成交额")),
+            "volume": volume, "turnover": turnover,
             "amplitude_pct": amplitude,
-            "source": "繁微 Fiona 期货快照（活跃合约）",
-            "source_url": "fiona futures_market_data get_futures_snapshot_quotes",
+            "source": quote_source,
+            "source_url": quote_source_url,
             "validation_status": validation,
             "status": "OK",
         })
 
         returns = build_returns(series.get(symbol, []))
-        open_interest = to_float(item.get("持仓量"))
         oi_change = None
         values = oi_series.get(symbol) or []
         if len(values) >= 2:
@@ -298,17 +351,17 @@ def main() -> None:
         )
         ths_rows.append({
             "symbol": symbol, "contract": contract, "status": "OK",
-            "source_date": str(item.get("交易日期", iso_date)),
+            "source_date": source_date,
             "close": close, "change_pct": change_pct,
             "return_10d": returns["return_10d"], "return_20d": returns["return_20d"],
             "return_30d": returns["return_30d"], "monthly_return": returns["monthly_return"],
-            "volume": to_float(item.get("成交量")), "turnover": to_float(item.get("成交额")),
+            "volume": volume, "turnover": turnover,
             "open_interest": open_interest,
             "open_interest_change": oi_change,
             "open_interest_change_pct": oi_change_pct,
             # Fiona 无同花顺"资金流向"等价字段；市场资金流信号由 open_interest_change 体现
             "capital_flow": "",
-            "source": "繁微 Fiona（活跃合约，区间涨幅为主力日线）",
+            "source": ths_source,
         })
 
     if not quote_rows:
