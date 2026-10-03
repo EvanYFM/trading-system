@@ -44,13 +44,16 @@ RAW_DIR = Path(os.environ["TDX_SEAT_RAW_DIR"]) if os.environ.get("TDX_SEAT_RAW_D
 OUT_DIR = Path(os.environ["TDX_OUT_DIR"]) if os.environ.get("TDX_OUT_DIR") else ROOT / "data"
 MARGIN_REF = ROOT / "data" / "margin_reference.csv"
 
+# 席位/品种口径唯一来源：config/seat_universe.yaml
+import ts_config  # noqa: E402
+
 # fetch_seat_flow.py 的席位分组（外资 + 内资）
-SEAT_FLOW_FOREIGN = ["高盛期货", "瑞银期货", "摩根大通"]
-SEAT_FLOW_DOMESTIC = ["国泰君安", "东证期货", "永安期货", "中财期货", "东吴期货"]
+SEAT_FLOW_FOREIGN = ts_config.seat_flow_foreign()
+SEAT_FLOW_DOMESTIC = ts_config.seat_flow_domestic()
 SEAT_FLOW_BROKERS = SEAT_FLOW_FOREIGN + SEAT_FLOW_DOMESTIC
 
 # 交易所前 20 排行中需要排除的金融品种（与 build 层 SEAT_FLOW_EXCLUDED_SYMBOLS 一致）
-FINANCE_SYMBOLS = {"IH", "IF", "IC", "IM", "T", "TF", "TS", "TL"}
+FINANCE_SYMBOLS = ts_config.finance_symbols()
 
 # 品种名映射（structure 页品种名 → 代码，fetch_seat_flow.py 同款，用于 seat_flow 输出）
 VARIETY_NAMES: dict[str, str] = {}

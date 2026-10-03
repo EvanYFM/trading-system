@@ -64,13 +64,16 @@ def parse_contract_override(text: str) -> dict[str, str]:
         overrides[symbol.upper()] = f"{match.group(1)}{match.group(2)}" if match else contract
     return overrides
 
+# 席位/品种口径唯一来源：config/seat_universe.yaml
+import ts_config  # noqa: E402
+
 # 与 fetch_tdx_seat_rankings.py / fetch_seat_flow.py 保持同一份经纪商名单
-SEAT_FLOW_FOREIGN = ["高盛期货", "瑞银期货", "摩根大通"]
-SEAT_FLOW_DOMESTIC = ["国泰君安", "东证期货", "永安期货", "中财期货", "东吴期货"]
+SEAT_FLOW_FOREIGN = ts_config.seat_flow_foreign()
+SEAT_FLOW_DOMESTIC = ts_config.seat_flow_domestic()
 SEAT_FLOW_BROKERS = SEAT_FLOW_FOREIGN + SEAT_FLOW_DOMESTIC
 
 # 金融期货不入商品席位统计（与 build 层 SEAT_FLOW_EXCLUDED_SYMBOLS 一致）
-FINANCE_SYMBOLS = {"IH", "IF", "IC", "IM", "T", "TF", "TS", "TL"}
+FINANCE_SYMBOLS = ts_config.finance_symbols()
 
 VARIETY_NAMES: dict[str, str] = {}
 

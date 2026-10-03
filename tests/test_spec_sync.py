@@ -1,0 +1,63 @@
+"""口径同步守门测试。
+
+校验 config/seat_universe.yaml 与 README「当前席位分组」段落一致，
+防止 yaml 与文档再次三路漂移（2026-10-03 重构前曾发生）。
+"""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import ts_config  # noqa: E402
+
+README = Path(__file__).resolve().parents[1] / "README.md"
+README_TEXT = README.read_text(encoding="utf-8")
+
+
+def _readme_group_line(label: str) -> str:
+    pattern = rf"^- {label}：(.+)$"
+    match = re.search(pattern, README_TEXT, flags=re.MULTILINE)
+    if not match:
+        raise AssertionError(f"README 缺少「{label}」分组行")
+    body = match.group(1)
+    # 去掉行内备注（分号后的说明文字）
+    return body.split("；")[0]
+
+
+def _readme_names(label: str) -> list[str]:
+    return [name.strip() for name in _readme_group_line(label).split("、") if name.strip()]
+
+
+class SeatUniverseSyncTests(unittest.TestCase):
+    def test_readme_domestic_matches_yaml(self):
+        self.assertEqual(_readme_names("内资"), ts_config.domestic_brokers())
+
+    def test_readme_foreign_matches_yaml(self):
+        self.assertEqual(_readme_names("外资"), ts_config.foreign_brokers())
+
+    def test_readme_family_matches_yaml(self):
+        self.assertEqual(_readme_names("家人"), ts_config.family_brokers())
+
+    def test_yaml_is_nonempty_and_deduplicated(self):
+        for names in ts_config.seat_groups().values():
+            self.assertTrue(names, "分组名单不得为空")
+            self.assertEqual(len(names), len(set(names)), "分组名单不得有重复")
+
+    def test_seat_flow_subset_is_deduplicated(self):
+        flow = ts_config.seat_flow_brokers()
+        self.assertEqual(len(flow), len(set(flow)))
+
+    def test_exclusion_pipelines_are_frozen_sets(self):
+        for pipeline in ts_config.PIPELINES:
+            excluded = ts_config.excluded_symbols(pipeline)
+            self.assertIsInstance(excluded, frozenset)
+            self.assertTrue(excluded)
+
+    def test_yaml_mentions_single_source_rule(self):
+        self.assertIn("唯一权威源", README_TEXT)
+
+
+if __name__ == "__main__":
+    unittest.main()

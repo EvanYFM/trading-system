@@ -25,11 +25,16 @@ OUT_DIR = ROOT / "output" / f"futures_report_{RUN_DATE}"
 CHART_DIR = OUT_DIR / "charts"
 DATA_DIR = OUT_DIR / "data"
 
-BROKER_GROUPS = {
-    "内资": ["国泰君安", "浙商期货", "永安期货", "东证期货", "海通期货"],
-    "外资": ["高盛期货", "摩根大通", "瑞银期货"],
-    "家人": ["东方财富", "徽商期货", "方正中期", "华安期货", "中信建投"],
-}
+# 席位/品种口径唯一来源：config/seat_universe.yaml
+# 注：本脚本为兼容保留的手动排查脚本；2026-10-03 起名单对齐全量权威口径
+# （旧 5 家内资/5 家家人为历史漂移遗留；被 margin 报表引用的
+# fetch_broker/add_sector_columns/filter_commodity_rows 不受影响）
+try:
+    import ts_config  # noqa: E402  脚本方式运行（python scripts/xxx.py）
+except ImportError:  # 包成员方式导入（tests: from scripts import xxx）
+    from scripts import ts_config  # noqa: E402
+
+BROKER_GROUPS = ts_config.seat_groups()
 
 FOCUS_ITEMS = [
     {"symbol": "FU", "display": "燃油", "structure": "燃油"},

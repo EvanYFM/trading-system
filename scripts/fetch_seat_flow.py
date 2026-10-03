@@ -32,8 +32,11 @@ sys.stdout.reconfigure(encoding="utf-8")
 ROOT = Path(__file__).resolve().parents[1]
 RUN_DATE = os.environ.get("REPORT_DATE", datetime.now().strftime("%Y%m%d"))
 
-FOREIGN_BROKERS = ["高盛期货", "瑞银期货", "摩根大通"]
-DOMESTIC_BROKERS = ["国泰君安", "东证期货", "永安期货", "中财期货", "东吴期货"]
+# 席位/品种口径唯一来源：config/seat_universe.yaml
+import ts_config  # noqa: E402
+
+FOREIGN_BROKERS = ts_config.seat_flow_foreign()
+DOMESTIC_BROKERS = ts_config.seat_flow_domestic()
 
 # structure 页品种名 → 品种代码（用于剔除金融与前端跳转；匹配不上则 symbol 为空，仍参与排序）
 STRUCTURE_SYMBOL_MAP = {

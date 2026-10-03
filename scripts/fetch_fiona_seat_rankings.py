@@ -49,20 +49,18 @@ MCP_URL = os.environ.get(
 CONTRACTS_PER_CALL = 12  # 12 合约 × 40 行（前20多+前20空）= 480 ≤ limit 500
 ROW_LIMIT = 500
 
+# 席位/品种口径唯一来源：config/seat_universe.yaml
+import ts_config  # noqa: E402
+
 # 席位统计关注名单（与 fetch_seat_flow.py / tdx 转换器一致）
-SEAT_FLOW_FOREIGN = ["高盛期货", "瑞银期货", "摩根大通"]
-SEAT_FLOW_DOMESTIC = ["国泰君安", "东证期货", "永安期货", "中财期货", "东吴期货"]
+SEAT_FLOW_FOREIGN = ts_config.seat_flow_foreign()
+SEAT_FLOW_DOMESTIC = ts_config.seat_flow_domestic()
 SEAT_FLOW_BROKERS = SEAT_FLOW_FOREIGN + SEAT_FLOW_DOMESTIC
 
 # 金融期货不入商品席位统计；与行情转换器 EXCLUDED_SYMBOLS 对齐
-FINANCE_SYMBOLS = {"IH", "IF", "IC", "IM", "T", "TF", "TS", "TL"}
-EXCLUDED_SYMBOLS = {
-    "CS", "AD", "PL", "RR", "CY", "OP", "RS", "PF", "PR", "BC",
-    "SC", "EC", "PD", "PT",
-}
-# 交易所已停止公布席位或网站不纳入的品种（BB/FB 胶合板纤维板、JR/PM/RI/WH 稻麦、
-# WR 线材、ZC 动力煤为死品种；LG 原木不在网站宇宙）
-DEAD_SYMBOLS = {"BB", "FB", "JR", "PM", "RI", "WH", "WR", "ZC", "LG"}
+FINANCE_SYMBOLS = ts_config.finance_symbols()
+EXCLUDED_SYMBOLS = ts_config.excluded_symbols("fiona_seat_rankings")
+DEAD_SYMBOLS = ts_config.dead_symbols()
 SKIP_SYMBOLS = FINANCE_SYMBOLS | EXCLUDED_SYMBOLS | DEAD_SYMBOLS
 
 POSITION_CSV_COLUMNS = [

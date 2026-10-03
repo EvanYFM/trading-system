@@ -7,6 +7,7 @@ from unittest import mock
 from scripts import fetch_research_dashboard_market_context as market_context
 from scripts import generate_futures_report as futures_report
 from scripts import build_research_dashboard as dashboard
+from scripts import ts_config
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -185,17 +186,24 @@ class ResearchDashboardFundamentalTests(unittest.TestCase):
         self.assertEqual("inventory", result["JM"][0]["dimension"])
 
     def test_special_brokers_are_family_and_labeled_for_display(self):
+        # 2026-10-03 起名单唯一权威源为 config/seat_universe.yaml（ts_config 加载），
+        # 不再从脚本源码 ast.literal_eval 读取字面量
         for name in ("generate_institutional_seat_report.py", "generate_margin_weighted_seat_report.py"):
             tree = ast.parse((ROOT / "scripts" / name).read_text(encoding="utf-8"))
-            values = {
-                node.targets[0].id: ast.literal_eval(node.value)
-                for node in tree.body
-                if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in {"DOMESTIC_BROKERS", "FAMILY_BROKERS"}
+            used = {
+                node.func.attr
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "ts_config"
             }
-            self.assertNotIn("中信期货", values["DOMESTIC_BROKERS"])
-            self.assertNotIn("光大期货", values["DOMESTIC_BROKERS"])
-            self.assertTrue({"大地期货", "宝城期货"} <= set(values["DOMESTIC_BROKERS"]))
-            self.assertTrue({"中信期货", "光大期货", "招商期货"} <= set(values["FAMILY_BROKERS"]))
+            self.assertIn("domestic_brokers", used, f"{name} 应经 ts_config 读取内资名单")
+            self.assertIn("family_brokers", used, f"{name} 应经 ts_config 读取家人名单")
+        domestic_brokers = ts_config.domestic_brokers()
+        family_brokers = ts_config.family_brokers()
+        self.assertNotIn("中信期货", domestic_brokers)
+        self.assertNotIn("光大期货", domestic_brokers)
+        self.assertTrue({"大地期货", "宝城期货"} <= set(domestic_brokers))
+        self.assertTrue({"中信期货", "光大期货", "招商期货"} <= set(family_brokers))
         self.assertEqual("亏损机构（特殊）", dashboard.broker_display_group("中信期货", "家人"))
         self.assertEqual("家人", dashboard.broker_display_group("光大期货", "家人"))
 

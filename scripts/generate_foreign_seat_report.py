@@ -16,8 +16,12 @@ RUN_DATE = os.environ.get("REPORT_DATE", datetime.now().strftime("%Y%m%d"))
 OUT_DIR = ROOT / "output" / f"foreign_seat_report_{RUN_DATE}"
 DATA_DIR = OUT_DIR / "data"
 
-FOREIGN_BROKERS = ["高盛期货", "摩根大通", "瑞银期货"]
-FAMILY_BROKERS = ["东方财富", "徽商期货", "方正中期", "华安期货", "中信建投"]
+# 席位/品种口径唯一来源：config/seat_universe.yaml
+# 注：2026-10-03 起家人名单从旧 5 家（漂移遗留）对齐为全量 12 家权威口径
+import ts_config  # noqa: E402
+
+FOREIGN_BROKERS = ts_config.foreign_brokers()
+FAMILY_BROKERS = ts_config.family_brokers()
 
 
 def load_base_module():

@@ -45,17 +45,15 @@ SYMBOLS_PER_SERIES_CALL = 5   # 接口硬上限
 SERIES_LOOKBACK_DAYS = 55     # 覆盖 30 个交易日 + 当月首日
 ROW_LIMIT = 500
 
-FINANCE_SYMBOLS = {"IH", "IF", "IC", "IM", "T", "TF", "TS", "TL"}
-# 不进工作站商品统计的品种（淀粉/铝合金/丙烯/粳米/棉纱/双胶纸/油菜籽等）。
-# SC(原油)、EC(集运欧线) 例外：二者无席位持仓页，但**有行情**，属 build 的
-# QUOTE_ONLY_VARIETIES，必须留在行情宇宙内，否则快照 quote 为 null
+# 席位/品种口径唯一来源：config/seat_universe.yaml。
+# 本链路排除名单语义（SC/EC 必须保留、席位链路须排除）详见 yaml 注释。
+import ts_config  # noqa: E402
+
+FINANCE_SYMBOLS = ts_config.finance_symbols()
+# SC(原油)、EC(集运欧线) 属 build 的 QUOTE_ONLY_VARIETIES，必须留在行情宇宙内
 # （2026-09-22 Fiona 迁移时误排除，2026-09-23 修复）。
-# 席位脚本 fetch_fiona_seat_rankings.py 仍排除 SC/EC，其行为正确、不要同步此改动。
-EXCLUDED_SYMBOLS = {
-    "CS", "AD", "PL", "RR", "CY", "OP", "RS", "PF", "PR", "BC",
-    "PD", "PT",
-}
-DEAD_SYMBOLS = {"BB", "FB", "JR", "PM", "RI", "WH", "WR", "ZC", "LG"}
+EXCLUDED_SYMBOLS = ts_config.excluded_symbols("fiona_market_quotes")
+DEAD_SYMBOLS = ts_config.dead_symbols()
 SKIP_SYMBOLS = FINANCE_SYMBOLS | EXCLUDED_SYMBOLS | DEAD_SYMBOLS
 
 EXCHANGE_NAMES = {

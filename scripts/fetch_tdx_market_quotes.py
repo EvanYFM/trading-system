@@ -35,14 +35,12 @@ RUN_DATE = os.environ.get("REPORT_DATE", "").strip()
 RAW_DIR = Path(os.environ["TDX_RAW_DIR"]) if os.environ.get("TDX_RAW_DIR") else ROOT / "data" / "tdx_raw"
 OUT_DIR = Path(os.environ["TDX_OUT_DIR"]) if os.environ.get("TDX_OUT_DIR") else ROOT / "data"
 
-# 与 build_research_dashboard.py 保持一致（2026-09-17 品种纳入规则）
-EXCLUDED_SYMBOLS = {
-    "IC", "IF", "IH", "IM", "T", "TF", "TL", "TS", "CS",
-    "AD", "PL", "RR", "CY", "OP", "RS",
-    "PF", "PR", "BC",
-    # tdx 首跑（2026-09-21）新增可见品种：是否纳入网站宇宙待用户确认，先排除保持与 0921 口径一致
-    "SC", "EC", "PD", "PT",
-}
+# 席位/品种口径唯一来源：config/seat_universe.yaml（tdx 链路排除语义见 yaml 注释）
+import ts_config  # noqa: E402
+
+# 与 build_research_dashboard.py 保持一致（2026-09-17 品种纳入规则）；
+# 另含 tdx 首跑（2026-09-21）新增可见品种 SC/EC/PD/PT（是否纳入待用户确认，先排除保持 0921 口径）
+EXCLUDED_SYMBOLS = ts_config.excluded_symbols("tdx_market_quotes")
 # 中金所金融期货：网站不纳入
 FINANCE_DOMAINS = {"47"}
 DOMAIN_MARKET = {"28": "郑商所", "29": "大商所", "30": "上期所", "66": "广期所", "47": "中金所"}

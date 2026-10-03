@@ -1,0 +1,106 @@
+# config/seat_universe.yaml
+# 席位与品种口径的唯一权威源（single source of truth）。
+#
+# 所有脚本经 scripts/ts_config.py 读取本文件；README「当前席位分组」段落必须与本文件
+# groups 一致，由 tests/test_spec_sync.py 守门。修改任何席位/品种口径，先改这里。
+#
+# 历史背景：2026-09 之前席位/品种名单硬编码散布在 10+ 个脚本与 README/AGENTS 三处，
+# 曾出现三路漂移（全量内资 13 家 vs README 11 家 vs 旧脚本 5 家家人）。本文件收口后，
+# 漂移检测变成"yaml 与文档不一致"这一种可检测形态。
+
+groups:
+  # 全量席位分组 —— 两份日报（机构合并专题 / 保证金金额口径）CSV 生产与展示口径。
+  # 注意：README 内资曾为 11 家（缺大地/宝城），2026-10-03 起以本文件（=日报脚本
+  # 日更运行口径）为准，README 已同步。
+  domestic:
+    - 国泰君安
+    - 东证期货
+    - 永安期货
+    - 海通期货
+    - 浙商期货
+    - 中财期货
+    - 南华期货
+    - 申银万国
+    - 一德期货
+    - 瑞达期货
+    - 银河期货
+    - 大地期货
+    - 宝城期货
+  foreign:
+    - 高盛期货
+    - 摩根大通
+    - 瑞银期货
+  family:
+    - 东方财富
+    - 徽商期货
+    - 方正中期
+    - 华安期货
+    - 中信建投
+    - 广发期货
+    - 民生期货
+    - 平安期货
+    - 中泰期货
+    - 光大期货
+    - 招商期货
+    - 中信期货
+  # 前台特殊标记（展示用）
+  family_display_marks:
+    中信期货: 亏损机构（特殊）
+
+seat_flow:
+  # 席位流观察子集 —— 研究面板席位流模块与各席位源抓取的聚焦名单。
+  # 注意：东吴期货在子集内但不在全量分组（历史如此，席位流聚焦名单独立于全量口径）。
+  # foreign 顺序（高盛/瑞银/摩根）与 groups.foreign 展示顺序不同，为历史展示顺序，保留。
+  foreign:
+    - 高盛期货
+    - 瑞银期货
+    - 摩根大通
+  domestic:
+    - 国泰君安
+    - 东证期货
+    - 永安期货
+    - 中财期货
+    - 东吴期货
+
+symbols:
+  # 板块归属修正（symbol → 板块）
+  sector_overrides:
+    LU: 油化工
+    PR: 油化工
+    NR: 农副软商
+    PS: 家人品种
+    SP: 家人品种
+  # 纳入分析的板块
+  analysis_sectors:
+    - 贵金属
+    - 有色金属
+    - 家人品种
+    - 黑色系
+    - 油化工
+    - 谷物饲料
+    - 油脂油料
+    - 农副软商
+  # 工作站重点观察品种
+  watchlist: [AU, AG, SN, LC, FU, JM, I, FG, SA, AO, SH, M, JD, LH, P, RU]
+  # 有行情、无席位持仓页的品种（build_research_dashboard 专属：行情保留、席位留空）
+  quote_only_varieties:
+    SC: 原油
+    EC: 欧线集运
+  # 中金所金融期货：席位源 Fiona 不覆盖，商品席位统计与网站均不纳入
+  finance: [IH, IF, IC, IM, T, TF, TS, TL]
+  # 交易所已停止公布席位或不在网站宇宙的死品种
+  # （BB/FB 胶合板纤维板、JR/PM/RI/WH 稻麦、WR 线材、ZC 动力煤；LG 原木不在网站宇宙）
+  dead: [BB, FB, JR, PM, RI, WH, WR, ZC, LG]
+
+  # 各链路的排除名单 —— 语义按链路而异，禁止跨链路"同步"。
+  # 关键语义：SC/EC 在行情链路必须保留（quote_only 有行情），在席位链路必须排除
+  # （无席位页）。PD/PT 行情链路亦排除。2026-09-23 曾因误同步此处翻过车，勿重蹈。
+  exclusion_pipelines:
+    # build_research_dashboard：共同排除 + 金融
+    research_dashboard: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, IH, IF, IC, IM, T, TF, TL, TS]
+    # fetch_fiona_market_quotes：共同排除 + PD/PT；SC/EC 必须保留
+    fiona_market_quotes: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, PD, PT]
+    # fetch_fiona_seat_rankings：共同排除 + 无席位页品种（SC/EC/PD/PT）
+    fiona_seat_rankings: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, SC, EC, PD, PT]
+    # fetch_tdx_market_quotes：共同排除 + 金融 + SC/EC/PD/PT（0921 首跑口径，待用户确认后调整）
+    tdx_market_quotes: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, SC, EC, PD, PT, IH, IF, IC, IM, T, TF, TL, TS]

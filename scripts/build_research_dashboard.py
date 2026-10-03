@@ -25,21 +25,19 @@ TARGET_DIR = OUTPUT_ROOT / "research_dashboard"
 SNAPSHOT_DIR = TARGET_DIR / "data" / "snapshots"
 FUNDAMENTAL_SOURCE_CONFIG = ROOT / "config" / "fundamental_sources.json"
 DATE_RE = re.compile(r"(\d{8})$")
-EXCLUDED_SYMBOLS = {
-    "IC", "IF", "IH", "IM", "T", "TF", "TL", "TS", "CS",
-    "AD", "PL", "RR", "CY", "OP", "RS",
-    # 2026-09-17 用户确认取消纳入、不再观察：短纤/瓶片/国际铜
-    "PF", "PR", "BC",
-}
-SECTOR_OVERRIDES = {
-    "LU": "油化工", "PR": "油化工", "NR": "农副软商",
-    "PS": "家人品种", "SP": "家人品种",
-}
-ANALYSIS_SECTORS = {"贵金属", "有色金属", "家人品种", "黑色系", "油化工", "谷物饲料", "油脂油料", "农副软商"}
-WATCHLIST_SYMBOLS = {"AU", "AG", "SN", "LC", "FU", "JM", "I", "FG", "SA", "AO", "SH", "M", "JD", "LH", "P", "RU"}
-# 2026-09-17 用户确认：油化工特殊品种，无席位持仓数据（奇货可查不提供），
-# 但补充行情/基差/仓单等其他信息；brokerRanking 与 marketFlow 留空。
-QUOTE_ONLY_VARIETIES = {"SC": "原油", "EC": "欧线集运"}
+# 席位/品种口径唯一来源：config/seat_universe.yaml（经 ts_config 加载，README 由测试守门同步）
+try:
+    import ts_config  # noqa: E402  脚本方式运行（python scripts/xxx.py）
+except ImportError:  # 包成员方式导入（tests: from scripts import xxx）
+    from scripts import ts_config  # noqa: E402
+
+EXCLUDED_SYMBOLS = ts_config.excluded_symbols("research_dashboard")
+SECTOR_OVERRIDES = ts_config.sector_overrides()
+ANALYSIS_SECTORS = ts_config.analysis_sectors()
+WATCHLIST_SYMBOLS = ts_config.watchlist_symbols()
+# 油化工特殊品种（SC/EC），无席位持仓数据但补充行情/基差/仓单等；
+# brokerRanking 与 marketFlow 留空。
+QUOTE_ONLY_VARIETIES = ts_config.quote_only_varieties()
 # 2026-09-18：BZ 纯苯排名板未公布（大商所停止公布 bz2610 前 20 席排名），但其机构
 # broker 追踪页仍有真实持仓（国泰君安 3727/4521 等），ranking 用机构数据正常生成，
 # 证据 CSV（variety 板）无行属预期，豁免校验；排名恢复后移除。
@@ -569,9 +567,9 @@ def validate_seat_evidence(
         raise RuntimeError(f"Incomplete seat evidence for {report_date}: {'; '.join(details)}")
 
 
-SEAT_FLOW_FOREIGN = ["高盛期货", "瑞银期货", "摩根大通"]
-SEAT_FLOW_DOMESTIC = ["国泰君安", "东证期货", "永安期货", "中财期货", "东吴期货"]
-SEAT_FLOW_EXCLUDED_SYMBOLS = {"IH", "IF", "IC", "IM", "T", "TF", "TS", "TL"}
+SEAT_FLOW_FOREIGN = ts_config.seat_flow_foreign()
+SEAT_FLOW_DOMESTIC = ts_config.seat_flow_domestic()
+SEAT_FLOW_EXCLUDED_SYMBOLS = ts_config.finance_symbols()
 SEAT_FLOW_TOP_N = 5
 
 
