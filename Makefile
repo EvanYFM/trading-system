@@ -1,0 +1,79 @@
+# trading-system 日更一键化（2026-10-03，重构路线⑤）
+#
+# 常规日（Fiona 主源）：
+#   make daily                       # 今天
+#   make daily REPORT_DATE=20260930  # 指定报告日
+# 郑商所席位源侧发布延迟时（双源合并回退，见 docs/daily-data-update-handoff.md）：
+#   make daily-merge REPORT_DATE=YYYYMMDD \
+#     AKSEAT_CONTRACT_OVERRIDE="MA:MA2611,RM:RM2611,SM:SM2611"
+#   （merge 的 --symbols 补充品种清单为郑商所侧 16 品种，人工核对后运行）
+# 只跑校验：
+#   make test && make artifacts
+# 已有目标日快照默认拒绝覆盖；确需修订先比对差异再 REBUILD_SNAPSHOT=1 make dashboard
+#
+# 发布（同步部署仓 + Pages 验证）仍按 AGENTS.md 的 agent 流程执行，不进 Makefile。
+
+PYTHON ?= python3
+REPORT_DATE ?= $(shell TZ=Asia/Shanghai date +%Y%m%d)
+# 公开部署仓本地检出（勿写死为 ../futures-workstation——该名从未存在）
+DEPLOY_DIR ?= ../futures-workstation-deploy2
+SEAT_ROWS_SOURCE ?= fiona
+AKSEAT_OUT_DIR ?= tmp/ak
+
+.PHONY: help daily quotes seats technical context reports dashboard test artifacts \
+        daily-merge akseats merge
+
+help:
+	@grep -E "^#   (make|已|发布)" Makefile | sed 's/^#   //'
+
+daily: quotes seats technical context reports dashboard test artifacts
+	@echo "== daily $(REPORT_DATE) 完成：产物在 output/research_dashboard =="
+
+quotes:
+	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/fetch_fiona_market_quotes.py
+
+seats:
+	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/fetch_fiona_seat_rankings.py
+
+technical:
+	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/fetch_eastmoney_technical_snapshot.py
+
+context:
+	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/fetch_research_dashboard_market_context.py
+
+reports:
+	REPORT_DATE=$(REPORT_DATE) SEAT_ROWS_SOURCE=$(SEAT_ROWS_SOURCE) \
+		$(PYTHON) scripts/generate_institutional_seat_report.py
+	REPORT_DATE=$(REPORT_DATE) SEAT_ROWS_SOURCE=$(SEAT_ROWS_SOURCE) \
+		$(PYTHON) scripts/generate_margin_weighted_seat_report.py
+
+dashboard:
+	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/build_research_dashboard.py
+
+test:
+	$(PYTHON) -m unittest discover -s tests -p "test_*.py"
+	node --test tests/journal-sync.test.js
+	node --check web/research_dashboard/app.js
+
+artifacts:
+	$(PYTHON) scripts/check_public_artifacts.py output/research_dashboard \
+		--previous-meta $(DEPLOY_DIR)/data/dashboard-meta.json
+
+# ── 郑商所延迟回退（双源合并）──
+akseats:
+	REPORT_DATE=$(REPORT_DATE) AKSEAT_OUT_DIR=$(AKSEAT_OUT_DIR) \
+		$(if $(AKSEAT_CONTRACT_OVERRIDE),AKSEAT_CONTRACT_OVERRIDE=$(AKSEAT_CONTRACT_OVERRIDE)) \
+		$(PYTHON) scripts/fetch_akshare_seat_rankings.py
+	cp $(AKSEAT_OUT_DIR)/akshare_main_position_rows_$(REPORT_DATE).csv data/
+
+merge:
+	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/merge_seat_rows_fallback.py \
+		--primary fiona --fallback akshare \
+		--symbols AP,CF,CJ,FG,MA,OI,PK,PX,RM,SA,SF,SH,SM,SR,TA,UR
+
+daily-merge: quotes akseats merge
+	REPORT_DATE=$(REPORT_DATE) SEAT_ROWS_SOURCE=fiona_plus_akshare REFETCH_POSITIONS=1 \
+		$(PYTHON) scripts/generate_institutional_seat_report.py
+	REPORT_DATE=$(REPORT_DATE) SEAT_ROWS_SOURCE=fiona_plus_akshare REFETCH_POSITIONS=1 \
+		$(PYTHON) scripts/generate_margin_weighted_seat_report.py
+	$(MAKE) technical context dashboard test artifacts
