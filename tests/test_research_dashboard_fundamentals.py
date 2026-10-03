@@ -208,14 +208,18 @@ class ResearchDashboardFundamentalTests(unittest.TestCase):
         self.assertEqual("家人", dashboard.broker_display_group("光大期货", "家人"))
 
     def test_decision_workflow_and_manifest_are_wired(self):
+        # 2026-09-28 复盘卡生命周期重设计：decisions/localStorage(futuresResearchDecisions.v1)
+        # 退役，改 observation 单一模型经 HistoryStore(IndexedDB + 私有仓云同步)
         html = (ROOT / "web" / "research_dashboard" / "index.html").read_text(encoding="utf-8")
         app = (ROOT / "web" / "research_dashboard" / "app.js").read_text(encoding="utf-8")
         build = (ROOT / "scripts" / "build_research_dashboard.py").read_text(encoding="utf-8")
         self.assertIn('id="view-decisions"', html)
-        self.assertIn("futuresResearchDecisions.v1", app)
+        self.assertIn('history-store.js', html)
+        self.assertIn("HistoryStore.putObservation", app)
+        self.assertIn("pendingDraft", app)
         self.assertIn("查看当日席位证据", app)
-        self.assertIn('attrField("judgment","判断错？")', app)
-        self.assertIn('attrField("execution","执行错？")', app)
+        self.assertIn('attrField("judgment","判断错?")', app)
+        self.assertIn('attrField("execution","执行错?")', app)
         self.assertIn('TARGET_DIR / "run-manifest.json"', build)
 
     def test_decision_filters_watchlist_and_seat_actions_are_wired(self):
@@ -242,8 +246,12 @@ class ResearchDashboardFundamentalTests(unittest.TestCase):
         self.assertNotIn('name="seeRight"', app)
         self.assertNotIn('name="doRight"', app)
         self.assertNotIn('name="doWell"', app)
-        self.assertIn('Object.assign(record, values, {attribution, updatedAt:', app)
-        self.assertIn('record.selfInquiry', app)
+        # 2026-09-28 重设计：保存路径从 Object.assign(record, values, {attribution, updatedAt})
+        # 改为表单收集 → out.* 字段（editedAt 时间戳）→ HistoryStore.putObservation 回写
+        self.assertIn("out.selfInquiry = values.selfInquiry.trim()", app)
+        self.assertIn("out.attribution = values.attr_judgment != null", app)
+        self.assertIn("out.editedAt = new Date().toISOString()", app)
+        self.assertIn("HistoryStore.putObservation(updated)", app)
         self.assertIn("signClass(numeric(group.longChange) - numeric(group.shortChange))", app)
         self.assertNotIn("detail-wuxing", app)
         self.assertNotIn("三组存量与今日边际", app)
