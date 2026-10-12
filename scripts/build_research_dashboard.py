@@ -42,6 +42,7 @@ QUOTE_ONLY_VARIETIES = ts_config.quote_only_varieties()
 # broker 追踪页仍有真实持仓（国泰君安 3727/4521 等），ranking 用机构数据正常生成，
 # 证据 CSV（variety 板）无行属预期，豁免校验；排名恢复后移除。
 SEAT_BOARD_UNPUBLISHED = {"BZ"}
+BASELINE_LOOKBACK = 10   # 宇宙规模基线取最近 N 个历史快照（见 validate_universe_not_shrunk）
 BEIJING = ZoneInfo("Asia/Shanghai")
 
 
@@ -567,6 +568,50 @@ def validate_seat_evidence(
         raise RuntimeError(f"Incomplete seat evidence for {report_date}: {'; '.join(details)}")
 
 
+def validate_universe_not_shrunk(snapshot: dict[str, object], report_date: str) -> None:
+    """宇宙规模回归护栏（2026-10-12 事故）。
+
+    席位源只覆盖部分交易所时（如当日 16:21 仅上期所发布，大商所/郑商所未发布），
+    两份日报的品种集会整体缩小——此时"留下来的品种证据是完整的"，
+    validate_seat_evidence 的逐品种校验反而全部通过，降级快照会被当成完整快照发布。
+    2026-10-12 实测：21 品种 / 6 板块（应 58 / 8），三重共振仅 2 条，全部静默通过。
+
+    这里以最近 10 个历史快照中的最大品种数为基线，明显缩小时直接失败。
+    只看近邻而不看全历史：股指板块 2026-09-22 取消后宇宙由62降到58属既定变更，
+    用全历史最大值会把 6 月的旧宇宙当成基线造成误报。
+    确需缩减商品池时用 ALLOW_UNIVERSE_SHRINK=<允许减少的品种数> 显式放行。
+    """
+    instruments = snapshot.get("instruments") or []
+    current_symbols = {str(item.get("symbol", "")) for item in instruments} if isinstance(instruments, list) else set()
+    current = len(current_symbols)
+    baseline = 0
+    baseline_date = ""
+    baseline_symbols: set[str] = set()
+    prior = [p for p in sorted(SNAPSHOT_DIR.glob("*.json")) if p.stem != report_date][-BASELINE_LOOKBACK:]
+    for path in prior:
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                rows = json.load(handle).get("instruments") or []
+        except (OSError, ValueError):
+            continue
+        if len(rows) > baseline:
+            baseline = len(rows)
+            baseline_date = path.stem
+            baseline_symbols = {str(item.get("symbol", "")) for item in rows}
+
+    allowed = int(os.environ.get("ALLOW_UNIVERSE_SHRINK", "0") or 0)
+    if baseline and current < baseline - allowed:
+        missing = ",".join(sorted(baseline_symbols - current_symbols)) or "-"
+        raise RuntimeError(
+            f"Universe shrank for {report_date}: {current} instruments vs baseline "
+            f"{baseline} ({baseline_date}); missing: {missing}. "
+            f"席位源很可能只覆盖了部分交易所——先确认各交易所是否已发布，"
+            f"确需缩减商品池再设 ALLOW_UNIVERSE_SHRINK={baseline - current}。"
+        )
+    if baseline:
+        print(f"[info] 宇宙规模 {current}（基线 {baseline} @ {baseline_date}）")
+
+
 SEAT_FLOW_FOREIGN = ts_config.seat_flow_foreign()
 SEAT_FLOW_DOMESTIC = ts_config.seat_flow_domestic()
 SEAT_FLOW_EXCLUDED_SYMBOLS = ts_config.finance_symbols()
@@ -869,6 +914,7 @@ def main() -> None:
         load_position_rows(target_date),
         target_date,
     )
+    validate_universe_not_shrunk(generated_snapshots[target_date], target_date)
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     # Preserve published evidence before producing a new date. No private data is copied.
     deployed = Path(os.environ.get("PUBLIC_REPO_DIR", str(ROOT.parent / "futures-workstation"))) / "data" / "snapshots"
