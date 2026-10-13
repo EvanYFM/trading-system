@@ -7,6 +7,12 @@
 #   make daily-merge REPORT_DATE=YYYYMMDD \
 #     AKSEAT_CONTRACT_OVERRIDE="MA:MA2611,RM:RM2611,SM:SM2611"
 #   （merge 的 --symbols 补充品种清单为郑商所侧 16 品种，人工核对后运行）
+#
+# 交易所发布延迟时先等席位（2026-10-13 用户定：默认 18:30 截止，只差一所可宽限 60 分钟）：
+#   make quotes            # 先产出当日行情 CSV，等待脚本据此判定交易所归属
+#   make daily-wait        # 等到齐；超时退出码 1，再跑 make seats reports dashboard
+#   # 自定义：make daily-wait SEAT_DEADLINE=19:00 SEAT_GRACE_MINUTES=30
+#
 # 只跑校验：
 #   make test && make artifacts
 # 已有目标日快照默认拒绝覆盖；确需修订先比对差异再 REBUILD_SNAPSHOT=1 make dashboard
@@ -21,10 +27,10 @@ SEAT_ROWS_SOURCE ?= fiona
 AKSEAT_OUT_DIR ?= tmp/ak
 
 .PHONY: help daily quotes seats technical context reports dashboard test artifacts \
-        daily-merge akseats merge
+        daily-merge akseats merge daily-wait
 
 help:
-	@grep -E "^#   (make|已|发布)" Makefile | sed 's/^#   //'
+	@grep -E "^#   (make|已|发布|只跑)" Makefile | sed 's/^#   //'
 
 daily: quotes seats technical context reports dashboard test artifacts
 	@echo "== daily $(REPORT_DATE) 完成：产物在 output/research_dashboard =="
@@ -58,6 +64,19 @@ test:
 artifacts:
 	$(PYTHON) scripts/check_public_artifacts.py output/research_dashboard \
 		--previous-meta $(DEPLOY_DIR)/data/dashboard-meta.json
+
+# ── 交易所发布延迟：等席位（需先有当日行情 CSV 判定交易所归属）──
+SEAT_DEADLINE ?= 18:30
+SEAT_GRACE_MINUTES ?= 60
+SEAT_GRACE_MAX_UNITS ?= 1
+SEAT_POLL_SECONDS ?= 240
+
+daily-wait:
+	REPORT_DATE=$(REPORT_DATE) SEAT_DEADLINE=$(SEAT_DEADLINE) \
+		SEAT_GRACE_MINUTES=$(SEAT_GRACE_MINUTES) \
+		SEAT_GRACE_MAX_UNITS=$(SEAT_GRACE_MAX_UNITS) \
+		SEAT_POLL_SECONDS=$(SEAT_POLL_SECONDS) \
+		$(PYTHON) scripts/wait_seat_publication.py
 
 # ── 郑商所延迟回退（双源合并）──
 akseats:

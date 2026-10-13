@@ -20,6 +20,7 @@
 - 较大修改完成后先运行相关验证并检查 `git diff`；只暂存本次任务涉及的文件，提交到 `main` 并推送 `origin/main`，最后向用户报告 commit hash。不得顺带提交日报输出、抓取数据、缓存、账号状态或其他无关工作区改动。
 - 每次数据或工作站结构更新开始前，必须先在干净工作树执行 `git fetch origin main` 和 `git pull --rebase origin main`，确认以最新 `origin/main` 为基线后再改动；若本地存在待提交的相关修改，先单独提交并推送，临时文件不得借此混入。
 - 每日数据更新完成结构化数据与快照校验后，直接同步私有开发仓和公开部署仓，并在线验证 GitHub Pages；不再启动或交付本地 HTTP 工作站。再次更新前先检查远端与本地差异，不得覆盖、丢弃或混入用户在“交易与决策”板块的修改。每日操作清单见 `docs/daily-data-update-handoff.md`；数据生产链路可用 `make daily`（或郑商所延迟时 `make daily-merge`）一键执行，具体命令序列以 Makefile 为准。
+- **交易所席位发布延迟时的等待（2026-10-13 用户定）**：`make quotes` 之后跑 `make daily-wait`。默认 **18:30** 截止（原 17:00 偏早——2026-10-12 实测交易所 18:19 才齐，按 17:00 硬停会漏一天）；过截止时若**只差一个发布单元**（上期所+能源同批发布算一个单元，郑商所/大商所/广期所各算一个）再宽限 **60 分钟**，至 19:30；差两个及以上不宽限（多半是源侧异常，等下去也不会自己好）。可用 `SEAT_DEADLINE` / `SEAT_GRACE_MINUTES` / `SEAT_GRACE_MAX_UNITS` / `SEAT_POLL_SECONDS` 覆盖。退出码 0=齐备可继续 `make seats reports dashboard`，1=超时，2=缺当日行情 CSV。等待脚本只负责等，构建侧的兜底是宇宙规模护栏（`validate_universe_not_shrunk`，见下条）。
 - republish（含 REBUILD_SNAPSHOT=1 重建、补截图后重发、手动修订 meta）必须同步 `output/research_dashboard/run-manifest.json` 的三个字段：`latestDate`、`snapshotDates`、`snapshotCount`，直接从 `dashboard-meta.json` 复制，保持两文件一致；提交前逐一核对。
 - 若同一任务连续两次在成功工具调用后立即触发上下文压缩并重复同一盘点，停止在该任务续跑；改用干净任务携带一页以内的已验证状态与下一条命令继续，并先完成一次“写入—读取”最小闭环。重复进度说明不算进展。
 
