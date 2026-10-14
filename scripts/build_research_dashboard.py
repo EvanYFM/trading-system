@@ -17,6 +17,11 @@ except ImportError:
     from build_cta_factor_demo import build_rows as build_cta_rows
     from build_cta_factor_demo import load_loss_rows, load_option_rows
 
+try:
+    from .focus_technical_overlay import apply_focus_scores, load_observations, write_browser_data
+except ImportError:
+    from focus_technical_overlay import apply_focus_scores, load_observations, write_browser_data
+
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_ROOT = ROOT / "output"
@@ -896,6 +901,16 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     }
 
 
+def finalize_cta_snapshot(snapshot: dict, history: list[dict], path: Path) -> None:
+    date = snapshot['date']
+    snapshot['cta'] = build_cta_rows(history, load_loss_rows(date), load_option_rows(date))
+    apply_focus_scores(snapshot, load_observations())
+    # Do not touch the valid snapshot until all score and baseline checks have passed.
+    temporary = path.with_suffix('.json.tmp')
+    temporary.write_text(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    temporary.replace(path)
+
+
 def main() -> None:
     common_dates = sorted(
         discover_dates("institutional_seat_report") & discover_dates("margin_weighted_seat_report"),
@@ -925,16 +940,13 @@ def main() -> None:
     target_path = SNAPSHOT_DIR / f"{target_date}.json"
     if target_path.exists() and os.environ.get("REBUILD_SNAPSHOT") != "1":
         raise SystemExit("Snapshot already exists; inspect evidence changes before explicitly setting REBUILD_SNAPSHOT=1")
-    for date, snapshot in generated_snapshots.items():
-        with (SNAPSHOT_DIR / f"{date}.json").open("w", encoding="utf-8") as handle:
-            json.dump(snapshot, handle, ensure_ascii=False, separators=(",", ":"))
-
     persisted_snapshots: dict[str, dict[str, object]] = {}
     for path in SNAPSHOT_DIR.glob("*.json"):
         if re.fullmatch(r"\d{8}", path.stem):
             payload = read_json(path)
             if payload:
                 persisted_snapshots[path.stem] = payload
+    persisted_snapshots.update(generated_snapshots)
     snapshots = {
         date: persisted_snapshots[date]
         for date in sorted(persisted_snapshots, reverse=True)
@@ -943,9 +955,7 @@ def main() -> None:
     for date in sorted(snapshots):
         history.append(snapshots[date])
         if date == target_date:
-            snapshots[date]["cta"] = build_cta_rows(history, load_loss_rows(date), load_option_rows(date))
-            with (SNAPSHOT_DIR / f"{date}.json").open("w", encoding="utf-8") as handle:
-                json.dump(snapshots[date], handle, ensure_ascii=False, separators=(",", ":"))
+            finalize_cta_snapshot(snapshots[date], history, SNAPSHOT_DIR / f"{date}.json")
     generated_at = datetime.now(BEIJING)
     payload = {
         "generatedAt": generated_at.isoformat(timespec="seconds"),
@@ -955,8 +965,9 @@ def main() -> None:
     }
 
     TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    write_browser_data(SOURCE_DIR / "focus-technical-data.js", load_observations())
     # v2 前端资产（2026-09-11 前端统一：v1 styles.css 已退役，见 docs/daily-data-update-handoff.md）
-    for asset in ("index.html", "styles-v2.css", "app.js", "history-store.js", "journal-sync.js", "favicon.svg", "404.html", "robots.txt"):
+    for asset in ("index.html", "styles-v2.css", "app.js", "history-store.js", "journal-sync.js", "focus-technical.js", "focus-technical-data.js", "favicon.svg", "404.html", "robots.txt"):
         shutil.copy2(SOURCE_DIR / asset, TARGET_DIR / asset)
     hero_source = SOURCE_DIR / "assets" / "hero.svg"
     if hero_source.is_dir():
@@ -970,7 +981,7 @@ def main() -> None:
     # 版本戳：正则容忍 ./ 前缀与既有 ?v=（旧写法精确匹配 'src="app.js"'，
     # 对实际引用 './app.js?v=...' 全部静默失效，戳永远停在首次手写值）
     index_html = re.sub(r'(href="(?:\./)?styles(?:-v2)?\.css)(?:\?v=[^"]*)?"', rf'\1?v={build_version}"', index_html)
-    index_html = re.sub(r'(src="(?:\./)?(?:app|history-store|journal-sync)\.js)(?:\?v=[^"]*)?"', rf'\1?v={build_version}"', index_html)
+    index_html = re.sub(r'(src="(?:\./)?(?:app|history-store|journal-sync|focus-technical|focus-technical-data)\.js)(?:\?v=[^"]*)?"', rf'\1?v={build_version}"', index_html)
     index_path.write_text(index_html, encoding="utf-8")
     data_dir = TARGET_DIR / "data"
     data_dir.mkdir(exist_ok=True)
