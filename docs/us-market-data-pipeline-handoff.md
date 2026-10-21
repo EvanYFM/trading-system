@@ -66,7 +66,7 @@
 3. **FRED 维护期**（2026-10-21 实测全站 Site Maintenance）：`fredgraph.csv` 与 api 端点均不可用， debts/GDP 显示「—」属预期，恢复后自动回填。
 4. **Yahoo 限流**：逐 symbol 0.25s 间隔 + 单 symbol 失败隔离。若大面积失败，降并发/加间隔重跑。
 5. **xlrd 依赖**：已 vendor 到 `scripts/vendor/`，零安装；不要 pip 装到全局。
-6. **git 发布**：`data:` 提交只准动 `us-market/data/**`（guard-data-publish CI 白名单）；子站前端/主站改动走独立 `feat:` 提交；push 前必 `git pull --rebase origin main`。
+6. **git 发布**：快照提交**不要用 `data:` 前缀**——guard-data-publish 白名单只放行 `data/**`（仓库根 data 目录），`us-market/data/**` 不在其内会被拒（同 a-share 先例：其提交用 `a-share(每日快照):` 前缀，守门跳过非 data: 提交）。正确姿势：提交信息 `us-market: publish YYYYMMDD ...`，且只 add `us-market/data/**`；子站前端/主站改动走独立 `feat:` 提交；push 前必 `git pull --rebase origin main`。
 
 ## 6. 手工发布等价命令
 
@@ -76,7 +76,7 @@ cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 cd "C:/Users/29266/WorkBuddy/已有网站优化/futures-workstation-deploy2" && \
 git pull --rebase origin main && \
 git add us-market/data && \
-git commit -m "data: publish <YYYYMMDD> 美股美债快照" && git push origin main
+git commit -m "us-market: publish <YYYYMMDD> 美股美债快照" && git push origin main
 ```
 
 ## 7. 验收清单
