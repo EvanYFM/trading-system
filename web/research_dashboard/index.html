@@ -16,7 +16,7 @@
     })();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>中国期货研究全景</title>
+  <title>中国投研全景</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <!--
     正式版 · v2 全套设计(2026-09-04 起为默认首页;旧版设计已下线,历史版本见 git):
@@ -25,7 +25,7 @@
     - 设计 token 见 styles-v2.css 头部;旧版配色变量在此处做别名映射(--bull→--up 等)
     - 字体走系统栈(--serif/--sans 已含 PingFang/雅黑回退),不请求外网字体,国内首屏无阻塞
   -->
-  <link rel="stylesheet" href="./styles-v2.css?v=20260928restore">
+  <link rel="stylesheet" href="./styles-v2.css?v=20261013-cta-focus2">
 </head>
 <body>
   <div id="app" class="app-shell" data-ready="false">
@@ -33,10 +33,10 @@
     <!-- 顶栏(花园式,替代旧侧栏;app.js 以 data-view 属性委托,结构可自由重排) -->
     <header class="site-head">
       <div class="brand">
-        <span class="seal">期</span>
+        <span class="seal">投</span>
         <div class="brand-text">
-          <strong class="brand-name">期货研究工作站</strong>
-          <small class="brand-sub">FUTURES RESEARCH</small>
+          <strong class="brand-name">投研工作站</strong>
+          <small class="brand-sub">INVESTMENT RESEARCH</small>
         </div>
       </div>
       <nav class="site-nav" aria-label="主导航">
@@ -63,7 +63,7 @@
       <header class="workspace-header">
         <div>
           <div class="eyebrow">POSITIONING · MARGIN FLOW · TREND · RISK</div>
-          <h1>中国期货研究全景</h1>
+          <h1>中国投研全景</h1>
         </div>
         <div class="header-meta">
           <span class="meta-label">数据日期</span>
@@ -381,10 +381,10 @@
       });
     })();
   </script>
-  <script src="./history-store.js?v=20260928restore" defer></script>
-  <script src="./journal-sync.js?v=20260928restore" defer></script>
-  <script src="./focus-technical-data.js"></script>
-  <script src="./focus-technical.js"></script>
+  <script src="./history-store.js?v=20261014-startup" defer></script>
+  <script src="./journal-sync.js?v=20261014-startup" defer></script>
+  <script src="./focus-technical-data.js?v=20261013-cta-focus2"></script>
+  <script src="./focus-technical.js?v=20261013-cta-focus2"></script>
   <script src="./app.js?v=20261021-core-trim" defer></script>
 </body>
 </html>
