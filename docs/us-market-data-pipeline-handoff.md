@@ -31,7 +31,7 @@
 |---|------|------|------|
 | 1 | 采集计算 | `python scripts/fetch_us_market_daily.py` | 唯一脚本，内部 6 步：Yahoo 行情 → 指数/跨资产 → 板块 → 七巨头/AI → 美债 → 组装 |
 | 2 | 幂等判断 | 脚本内自检 | 当日快照已存在 → 静默退出；`--force` 强制重建 |
-| 3 | 发布 | 自动化内完成 | 部署仓 `git pull --rebase` → 仅 `us-market/data/**` 入 `data:` 提交 → push |
+| 3 | 发布 | 自动化内完成 | 仅 `us-market/data/**` 入 `us-market:` 提交（**禁用 `data:` 前缀**）→ `git pull --rebase` → push |
 
 手工发布等价命令见 §6。休市日：Yahoo 最新交易日 == 已有最新快照 → 幂等退出，无需人工干预。
 
@@ -78,10 +78,14 @@
 cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 "C:/Users/29266/.workbuddy/binaries/python/versions/3.13.12/python.exe" scripts/fetch_us_market_daily.py
 cd "C:/Users/29266/WorkBuddy/已有网站优化/futures-workstation-deploy2" && \
-git pull --rebase origin main && \
 git add us-market/data && \
-git commit -m "us-market: publish <YYYYMMDD> 美股美债快照" && git push origin main
+git commit -m "us-market: publish <YYYYMMDD> 美股美债快照" && \
+git pull --rebase origin main && \
+git push origin main
 ```
+
+> 顺序要点（2026-10-23 实测）：脚本刚写完数据时工作区是脏的，**先 `pull --rebase` 会 exit 128 被拒**。
+> 必须先 `add` + `commit` 落盘，再 `pull --rebase`（可把提交 rebase 到远端并行提交之上），最后 push。
 
 ## 7. 验收清单
 
