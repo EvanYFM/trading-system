@@ -61,6 +61,16 @@ STYLE_GROUPS = {  # 风格三组（等权，成分来自 11 只 SPDR）
     "cyclical": ("周期（工业/材料/能源/金融）", ["XLI", "XLB", "XLE", "XLF"]),
     "growth": ("成长（科技/通信/可选消费）", ["XLK", "XLC", "XLY"]),
 }
+# 观察池（贴合用户实际盯盘清单：红利/价值/实物 vs 半导体/存储/动量）
+WATCHLIST = {
+    "breadth": ("宽度与基准", [("RSP", "标普等权"), ("IWM", "罗素2000"), ("SPY", "标普市值权")]),
+    "defensive": ("防御 / 红利 / 价值", [("SCHD", "红利质量"), ("VTV", "价值"), ("XLU", "公用事业"),
+                                     ("XLV", "医疗"), ("XLP", "必需消费"), ("IXJ", "全球医疗")]),
+    "real_assets": ("实物 / 抗通胀", [("TIP", "TIPS 通胀债"), ("GSG", "商品"), ("PICK", "金属矿业")]),
+    "ai_offense": ("AI / 进攻", [("SMH", "半导体 SMH"), ("SOXX", "半导体 SOXX"), ("DRAM", "存储 DRAM"),
+                               ("MTUM", "动量"), ("SPHB", "高Beta"), ("XLK", "科技")]),
+}
+NON_AI_SECTORS = ["XLP", "XLU", "XLV", "XLRE", "XLI", "XLB", "XLE", "XLF"]  # 非AI链（8个防御+周期行业）
 SECTORS = [  # 11 只 SPDR（GICS 一级）
     ("XLK", "信息技术"), ("XLC", "通信服务"), ("XLY", "非必需消费"),
     ("XLP", "必需消费"), ("XLE", "能源"), ("XLV", "医疗保健"),
@@ -215,6 +225,83 @@ def ratio_series(a: list[tuple[str, float]], b: list[tuple[str, float]]) -> list
     ma, mb = dict(a), dict(b)
     return [(d, ma[d] / mb[d]) for d in sorted(set(ma) & set(mb)) if mb[d]]
 
+def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
+    """结构判别：指数层 vs 宽度层，回答「全面避险」还是「结构性去AI」。
+    口径：RSP−SPY 当日差 = 宽度；AI 链等权 vs 非AI 8行业等权；z≥2 个股数（跟踪池口径）。"""
+    spx = series.get("^GSPC", [])
+    spx_d1 = ret_n(spx, 1)
+    rsp_d1 = ret_n(series.get("RSP", []), 1)
+    spy_d1 = ret_n(series.get("SPY", []), 1)
+    spread = round(rsp_d1 - spy_d1, 2) if (rsp_d1 is not None and spy_d1 is not None) else None
+
+    ai_members = sorted({s for _, members in AI_THEMES.values() for s, _ in members})
+    ai_d1s = [ret_n(series.get(s, []), 1) for s in ai_members]
+    ai_d1s = [x for x in ai_d1s if x is not None]
+    ai_d1 = round(sum(ai_d1s) / len(ai_d1s), 2) if ai_d1s else None
+
+    non_ai_d1s = [ret_n(series.get(s, []), 1) for s in NON_AI_SECTORS]
+    non_ai_d1s = [x for x in non_ai_d1s if x is not None]
+    non_ai_d1 = round(sum(non_ai_d1s) / len(non_ai_d1s), 2) if non_ai_d1s else None
+
+    # 离散度：各标的当日涨跌 / 近20日日收益标准差 → z；统计 |z|≥2
+    universe, z2, d1s = [], 0, []
+    for sym, ser in series.items():
+        if sym.startswith("^") or len(ser) < 22:
+            continue
+        rets = [pct(ser[i][1], ser[i - 1][1]) for i in range(len(ser) - 20, len(ser))]
+        rets = [r for r in rets if r is not None]
+        if len(rets) < 15:
+            continue
+        mean = sum(rets) / len(rets)
+        sd = (sum((r - mean) ** 2 for r in rets) / max(len(rets) - 1, 1)) ** 0.5
+        d1 = ret_n(ser, 1)
+        if not sd or d1 is None:
+            continue
+        universe.append(sym)
+        d1s.append(d1)
+        if abs((d1 - mean) / sd) >= 2:
+            z2 += 1
+    cs_std = None
+    if len(d1s) > 2:
+        m = sum(d1s) / len(d1s)
+        cs_std = round((sum((x - m) ** 2 for x in d1s) / (len(d1s) - 1)) ** 0.5, 2)
+
+    regime = {"code": "unknown", "label": "数据不足", "desc": ""}
+    if spx_d1 is not None and spread is not None:
+        if spx_d1 < 0 and spread > 0.2:
+            regime = {"code": "structural-deai", "label": "结构性去AI",
+                      "desc": "指数下跌但等权上涨——抛压集中在权重/AI 链，多数个股在涨"}
+        elif spx_d1 < 0:
+            regime = {"code": "broad-riskoff", "label": "全面避险",
+                      "desc": "指数与宽度同跌——抛压扩散至全市场"}
+        elif spread > 0.2:
+            regime = {"code": "broad-riskon", "label": "全面风险偏好回升",
+                      "desc": "指数与宽度同涨——上涨扩散"}
+        else:
+            regime = {"code": "narrow-rally", "label": "窄幅抱团上涨",
+                      "desc": "指数上涨但等权落后——少数权重股拉动"}
+
+    watch = []
+    for gkey, (gname, members) in WATCHLIST.items():
+        for t, n in members:
+            ser = series.get(t, [])
+            if not ser:
+                continue
+            block = ticker_block(ser, ret_n(spx, 20), spark=20)
+            watch.append({"group": gkey, "group_name": gname, "ticker": t, "name": n, **block})
+
+    return {
+        "as_of": spx[-1][0] if spx else None,
+        "index": {"spx_d1": spx_d1, "rsp_d1": rsp_d1, "spy_d1": spy_d1, "spread": spread},
+        "ai_chain": {"basket_d1": ai_d1,
+                     "vs_spx_d1": round(ai_d1 - spx_d1, 2) if (ai_d1 is not None and spx_d1 is not None) else None},
+        "non_ai": {"basket_d1": non_ai_d1},
+        "dispersion": {"cs_std": cs_std, "z2_count": z2, "universe": len(universe),
+                       "note": f"z≥2 口径基于跟踪池 {len(universe)} 只（非全市场成分股）"},
+        "regime": regime,
+        "watchlist": watch,
+    }
+
 def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
                     mkt: dict[str, list[tuple[str, float]]]) -> dict:
     """美元流动性与风险偏好：资金价格 / 数量 / 信用 / 波动 / 风格轮动。"""
@@ -352,6 +439,7 @@ def main() -> int:
     series: dict[str, list[tuple[str, float]]] = {}
     all_tickers = ([s for s, _, _ in INDICES] + [s for s, _, _ in CROSS]
                    + [s for s, _ in SECTORS] + [s for s, _ in MAG7] + LIQ_TICKERS
+                   + [t for _, members in WATCHLIST.values() for t, _ in members]
                    + [s for _, members in AI_THEMES.values() for s, _ in members])
     for sym in sorted(set(all_tickers)):
         series[sym] = yahoo_daily(sym)
@@ -423,6 +511,9 @@ def main() -> int:
         notes.append("流动性数量（净流动性）：FRED WALCL/TGA/RRP 序列不可用，显示「—」")
     if liquidity.get("funding", {}).get("sofr") is None:
         notes.append("资金价格：FRED SOFR/IORB 不可用，显示「—」")
+
+    structure = build_structure(series)
+    notes.append("离散度口径：" + structure["dispersion"]["note"])
 
     print("[5b/6] 美债收益率曲线 + 三因子…", flush=True)
     curves, curves_real = {}, {}
@@ -503,6 +594,7 @@ def main() -> int:
         "sectors": {"grid": sector_grid, "roll": sector_roll},
         "ai_tech": {"mag7": mag7, "stocks": ai_stocks, "themes": themes},
         "liquidity": liquidity,
+        "structure": structure,
         "rates": rates_block,
         "calls": None,  # 研判由后续流程补充，前端显示占位
     }

@@ -6,6 +6,8 @@
 > **首次上线**：2026-10-21（核心五模块 U1/U2/U2b/B1/B2/B3）
 > **2026-10-23 改版**：**删除债务时钟**；新增「④ 美元流动性与风险偏好」（资金价格/净流动性/信用波动/风格轮动）；
 > 收益率曲线加关键期限矩阵。快照契约同步：删 `debt`，增 `liquidity`。
+> **2026-10-23 二次改版**：新增「⑤ 结构判别与观察池」——指数层 × 宽度层二分（结构性去AI / 全面避险 / 全面risk-on / 窄幅抱团），
+> 加 AI链/非AI链等权差、z≥2 离散度、18 只观察池 ETF。快照增 `structure`。
 
 ---
 
@@ -41,7 +43,7 @@
 
 | 数据 | 源 | 认证 | 降级 |
 |------|----|------|------|
-| 指数/ETF/个股/VIX/DXY/黄金/原油/MOVE | Yahoo v8 chart API | 无需 | 单 symbol 失败该字段显示「—」（逐 symbol 隔离，不拖垮全量） |
+| 指数/ETF/个股/VIX/DXY/黄金/原油/MOVE/观察池 ETF | Yahoo v8 chart API | 无需 | 单 symbol 失败该字段显示「—」（逐 symbol 隔离，不拖垮全量） |
 | 美债全期限名义/实际收益率 | home.treasury.gov 日度 CSV（2025+2026 两年） | 无需 | 该年获取失败 → notes 标注，曲线/三因子显示「—」 |
 | 期限溢价 ACMTP10 | NY Fed ACMTermPremium.xls（日度表，10MB，xlrd 解析） | 无需 | 失败 → 三因子中该项「—」 |
 | 资金价格：SOFR / EFFR / IORB | FRED `SOFR` / `EFFR` / `IORB` | `macro-workstation/config/fred_api_key.txt` | 失败 → 资金价格卡「—」并写 notes |
@@ -64,6 +66,11 @@
   - ratios 键：highbeta（SPHB/SPLV）、discretionary（XLY/XLP）、tech_defensive（XLK/XLP）、credit（HYG/IEF）、breadth（RSP/SPY）
   - styles 键：defensive（XLP/XLU/XLV/XLRE）、cyclical（XLI/XLB/XLE/XLF）、growth（XLK/XLC/XLY），等权
   - `rotation.state ∈ {risk-on, risk-off, neutral}`：成长−防御 5日 <−0.3pp = risk-off，>0.3pp = risk-on
+- `structure.{as_of,index{spx_d1,rsp_d1,spy_d1,spread},ai_chain{basket_d1,vs_spx_d1},non_ai{basket_d1},dispersion{cs_std,z2_count,universe,note},regime{code,label,desc},watchlist[{group,group_name,ticker,name,price,d1,d5,d20,rs20,spark}]}`
+  - `regime.code ∈ {structural-deai, broad-riskoff, broad-riskon, narrow-rally}`：
+    指数跌+等权涨(>0.2pp)=结构性去AI；指数跌+等权不涨=全面避险；指数涨+等权涨=全面 risk-on；指数涨+等权落后=窄幅抱团
+  - 观察池分组：breadth（RSP/IWM/SPY）· defensive（SCHD/VTV/XLU/XLV/XLP/IXJ）· real_assets（TIP/GSG/PICK）· ai_offense（SMH/SOXX/DRAM/MTUM/SPHB/XLK）
+  - **离散度 z≥2 是跟踪池口径（约 55 只），不是全市场成分股**；用于相对比较，不可等同于「155 只标普成分股 >2σ」的官方统计
 - `rates.{curve,curve_1w,curve_1m,curve_1y,spreads{ s2s10,s3m10,inverted },hist_10y,hist_2y,real10,breakeven10,term_premium10,factor_hist{nominal,real,breakeven}}`
 - `calls`：机器管线恒为 null；研判由复盘流程后续写入（cards[{tag,cls,t,b,e}] + sig），前端有才渲染
 
@@ -74,6 +81,8 @@
 3. **FRED 维护期**（2026-10-21 曾全站 Site Maintenance，10-23 已恢复）：API 与 fredgraph.csv 同时不可用时，流动性模块整体降级为「—」并写 notes，属预期；恢复后自动回填。IORB 的发布日期可能比 SOFR 早一天（政策利率提前公布），卡片按各自日期标注。
 4. **净流动性口径**：`WALCL(bn) − TGA(bn) − ON RRP(bn)`。WALCL/WTREGEN/WRESBAL 为百万美元 → /1000；RRPONTSYD 本身为十亿美元。净值单位十亿美元。
 5. **风险偏好判读**：单看比值 5 日变化易受噪声影响，需与「成长−防御」风格差、HY OAS 20日变化、VIX 期限结构交叉验证；`state` 只是机械阈值（±0.3pp），不是结论。
+   更关键的是**先做结构判别**：`rotation.state=risk-off` 与 `regime=structural-deai` 可以同时成立——前者说风格差，
+   后者说抛压集中度。2026-10-22 实例：SPX −1.21%、RSP +0.73%、AI 链 −4.91%、非AI +0.97%，属结构性去AI，不是全面避险。
 6. **Yahoo 限流**：逐 symbol 0.25s 间隔 + 单 symbol 失败隔离。若大面积失败，降并发/加间隔重跑。
 7. **xlrd 依赖**：已 vendor 到 `scripts/vendor/`，零安装；不要 pip 装到全局。
 8. **幂等退出会掩盖盘中快照**（2026-10-22 实测）：若某日快照已在**盘中**生成（如 23:16 北京时间 = 11:16 美东），
