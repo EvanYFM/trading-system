@@ -50,6 +50,9 @@
 | 流动性数量：WALCL / WTREGEN（TGA）/ RRPONTSYD / WRESBAL | FRED（周频/日频） | 同上 | 失败 → 净流动性图隐藏并写 notes |
 | 信用：高收益债利差 | FRED `BAMLH0A0HYM2` | 同上 | 失败 → 「—」 |
 | 波动：VIX / VIX3M / MOVE | Yahoo `^VIX` `^MOVE`；FRED `VXVCLS` | 同上 | 失败 → 「—」 |
+| 尾部风险：SKEW / VVIX | CBOE 全史 CSV（`cdn.cboe.com/.../SKEW_History.csv`、`VVIX_History.csv`，307 跳转，urllib 自动跟随） | 无需 | 失败 → 「—」 |
+| 期权情绪：Put/Call | CBOE 每日统计页内嵌 JSON（SSR HTML，正则抓取 TOTAL/INDEX/EQUITY） | 无需 | 页面改版 → 返回 None → 「—」并写 notes |
+| 跨资产：铜金比 / USD/JPY | Yahoo `HG=F` ÷ `GC=F`；`JPY=X`（即 USD/JPY） | 无需 | 失败 → 「—」 |
 
 **说明**：2026-10-23 起 FRED 已恢复（10-21 实测全站维护，10-23 全面可用）。
 `GSFCI`（高盛金融条件指数）FRED 返回 400，未接入；如需金融条件代理，用 NFCI 替代（已验证可取）。
@@ -62,7 +65,8 @@
 - `market.indices[].{key,name,price,d1,d5,d20,d60,rs20,spark}`；`market.cross[]` 同构（无 rs20）
 - `sectors.grid[]`（11 只 SPDR 指标块）；`sectors.roll.{dates,rows[].cells}`（5 日逐日涨跌）
 - `ai_tech.{mag7[],stocks[](19 只带 theme 标记),themes[](等权篮子 d5/d20/up20_count)}`；themes 已按 d5 降序
-- `liquidity.{as_of,funding{sofr{value,date,chg20_bp},effr,iorb,sofr_iorb_bp},balances{walcl,tga,rrp,reserves,net_liquidity_bn,net_liquidity_hist[]},credit{hy_oas,hy_oas_chg20,date},vol{move,vix,vix3m,term},ratios[{key,name,meaning,value,d5,d20,spark}],styles[{key,name,members,d5,d20}],rotation{growth_minus_defensive_5d,_20d,state}}`
+- `liquidity.{as_of,funding{sofr{value,date,chg20_bp},effr,iorb,sofr_iorb_bp},balances{walcl,tga,rrp,reserves,net_liquidity_bn,net_liquidity_hist[]},credit{hy_oas,hy_oas_chg20,date},vol{move,vix,vix3m,term,skew,skew_date,vvix,vvix_date,put_call{total,index,equity}},cross_asset[{key,name,meaning,value,d5,d20,spark}],ratios[{key,name,meaning,value,d5,d20,spark}],styles[{key,name,members,d5,d20}],rotation{growth_minus_defensive_5d,_20d,state}}`
+  - `cross_asset`：copper_gold（`HG/GC×1000`，上行=增长/再通胀）、usdjpy（`JPY=X`，急跌=套息平仓）
   - ratios 键：highbeta（SPHB/SPLV）、discretionary（XLY/XLP）、tech_defensive（XLK/XLP）、credit（HYG/IEF）、breadth（RSP/SPY）
   - styles 键：defensive（XLP/XLU/XLV/XLRE）、cyclical（XLI/XLB/XLE/XLF）、growth（XLK/XLC/XLY），等权
   - `rotation.state ∈ {risk-on, risk-off, neutral}`：成长−防御 5日 <−0.3pp = risk-off，>0.3pp = risk-on
@@ -89,7 +93,11 @@
    次日 07:00 调度不带 `--force` 时会直接「已存在，幂等退出」，线上将长期停留在盘中价。
    判定方法：读快照 `generated_at`，若其落在美东盘口时段（北京 21:30–次日 05:00，夏令时），
    则在收盘后一次调度用 `--force` 重建；07:00 不在禁跑窗口内，安全。反例证据：重建后 SPX 7742.42→7757.17、债务 as_of 前移一日。
-9. **git 发布**：快照提交**不要用 `data:` 前缀**——guard-data-publish 白名单只放行 `data/**`（仓库根 data 目录），`us-market/data/**` 不在其内会被拒（同 a-share 先例：其提交用 `a-share(每日快照):` 前缀，守门跳过非 data: 提交）。正确姿势：提交信息 `us-market: publish YYYYMMDD ...`，且只 add `us-market/data/**`；子站前端/主站改动走独立 `feat:` 提交；push 前必 `git pull --rebase origin main`。
+9. **CBOE 抓取**：CSV 端点返回 307 跳转（`_History.csv`），urllib/curl 需自动跟随；Put/Call 取自
+   `https://www.cboe.com/us/options/market_statistics/daily/` 的 SSR HTML 内嵌 JSON（`TOTAL PUT/CALL RATIO\" value`），
+   正则匹配窗口 60 字符。页面改版即失配——失败返回 None，前端显示「—」，**不要为此改口径或编造数值**。
+10. **跨资产口径**：铜金比统一 ×1000 展示（原始比值约 0.0016，直接显示无意义）；USD/JPY 用 `JPY=X`（日元/美元，即 USDJPY）。
+11. **git 发布**：快照提交**不要用 `data:` 前缀**——guard-data-publish 白名单只放行 `data/**`（仓库根 data 目录），`us-market/data/**` 不在其内会被拒（同 a-share 先例：其提交用 `a-share(每日快照):` 前缀，守门跳过非 data: 提交）。正确姿势：提交信息 `us-market: publish YYYYMMDD ...`，且只 add `us-market/data/**`；子站前端/主站改动走独立 `feat:` 提交；push 前必 `git pull --rebase origin main`。
 
 ## 6. 手工发布等价命令
 

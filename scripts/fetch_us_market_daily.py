@@ -48,7 +48,8 @@ CROSS = [
     ("CL=F", "WTI", "WTI原油"),
 ]
 # 流动性/风险偏好模块所需 ETF 与指数
-LIQ_TICKERS = ["SPHB", "SPLV", "XLY", "XLP", "XLK", "HYG", "IEF", "RSP", "SPY", "^VIX3M", "^MOVE"]
+LIQ_TICKERS = ["SPHB", "SPLV", "XLY", "XLP", "XLK", "HYG", "IEF", "RSP", "SPY",
+               "^VIX3M", "^MOVE", "HG=F", "JPY=X"]  # HG=铜, JPY=X 即 USD/JPY
 RISK_RATIOS = [  # (分子, 分母, 键, 中文名, 含义)
     ("SPHB", "SPLV", "highbeta", "高β / 低波", ">1 走强 = 风险偏好上升"),
     ("XLY", "XLP", "discretionary", "可选消费 / 必需消费", ">1 走强 = 消费端偏进攻"),
@@ -302,6 +303,44 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
         "watchlist": watch,
     }
 
+def fetch_cboe_history(name: str) -> list[tuple[str, float]]:
+    """CBOE 指数全史 CSV（SKEW / VVIX）。DATE 为 MM/DD/YYYY。"""
+    try:
+        url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{name}_History.csv"
+        text = http_get(url).decode("utf-8-sig", "replace")
+        rows = [l.split(",") for l in text.strip().splitlines()[1:] if l.strip()]
+        out = []
+        for r in rows:
+            if len(r) < 2:
+                continue
+            try:
+                dt = datetime.strptime(r[0], "%m/%d/%Y").strftime("%Y-%m-%d")
+                out.append((dt, float(r[1])))
+            except ValueError:
+                continue
+        return sorted(out)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] CBOE {name}: {e}", flush=True)
+        return []
+
+def fetch_put_call() -> dict | None:
+    """CBOE 每日市场统计页内嵌 JSON → 总/指数/股票 Put-Call Ratio。
+    页面为 SSR 渲染，正则抓取；结构变化时返回 None（前端显示「—」）。"""
+    try:
+        html = http_get("https://www.cboe.com/us/options/market_statistics/daily/").decode("utf-8", "replace")
+        import re
+        def grab(label: str) -> float | None:
+            m = re.search(label + r".{0,60}?([0-9]+\.[0-9]+)", html)
+            return float(m.group(1)) if m else None
+        total = grab("TOTAL PUT/CALL RATIO")
+        if total is None:
+            return None
+        return {"total": total, "index": grab("INDEX PUT/CALL RATIO"),
+                "equity": grab("EQUITY PUT/CALL RATIO")}
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] CBOE put/call: {e}", flush=True)
+        return None
+
 def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
                     mkt: dict[str, list[tuple[str, float]]]) -> dict:
     """美元流动性与风险偏好：资金价格 / 数量 / 信用 / 波动 / 风格轮动。"""
@@ -384,6 +423,26 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     if spread5 is not None:
         state = "risk-off" if spread5 < -0.3 else ("risk-on" if spread5 > 0.3 else "neutral")
 
+    # 尾部风险定价与期权情绪（CBOE）
+    skew = fetch_cboe_history("SKEW")
+    vvix = fetch_cboe_history("VVIX")
+    put_call = fetch_put_call()
+
+    # 跨资产确认：铜金比（增长 vs 避险）、USD/JPY（套息压力）
+    cg = ratio_series(mkt.get("HG=F", []), mkt.get("GC=F", []))
+    jpy = mkt.get("JPY=X", [])
+    cross_asset = [
+        {"key": "copper_gold", "name": "铜金比（×1000）", "meaning": "上行=增长/再通胀，下行=避险",
+         "value": round(cg[-1][1] * 1000, 2) if cg else None,
+         "d5": pct(cg[-1][1], cg[-6][1]) if len(cg) > 6 else None,
+         "d20": pct(cg[-1][1], cg[-21][1]) if len(cg) > 21 else None,
+         "spark": [round(v * 1000, 2) for _, v in cg[-20:]] if cg else []},
+        {"key": "usdjpy", "name": "USD/JPY", "meaning": "急跌=套息平仓/避险（日元升值）",
+         "value": round(jpy[-1][1], 2) if jpy else None,
+         "d5": ret_n(jpy, 5), "d20": ret_n(jpy, 20),
+         "spark": [round(v, 2) for _, v in jpy[-20:]] if jpy else []},
+    ]
+
     return {
         "as_of": {"fred": max((x[-1][0] for x in (sofr, rrp, tga, walcl) if x), default=None),
                   "vix3m": vix3m[-1][0] if vix3m else None},
@@ -397,7 +456,11 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
                 "vix3m": vix3m[-1][1] if vix3m else None,
                 "term": round(((mkt.get("^VIX") or [(None, None)])[-1][1] or 0)
                               - (vix3m[-1][1] if vix3m else 0), 2)
-                        if vix3m and mkt.get("^VIX") else None},
+                        if vix3m and mkt.get("^VIX") else None,
+                "skew": last_v(skew), "skew_date": skew[-1][0] if skew else None,
+                "vvix": last_v(vvix), "vvix_date": vvix[-1][0] if vvix else None,
+                "put_call": put_call},
+        "cross_asset": cross_asset,
         "ratios": ratios,
         "styles": styles,
         "rotation": {"growth_minus_defensive_5d": spread5,
