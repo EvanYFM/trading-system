@@ -47,6 +47,20 @@ CROSS = [
     ("GC=F", "GOLD", "COMEX黄金"),
     ("CL=F", "WTI", "WTI原油"),
 ]
+# 流动性/风险偏好模块所需 ETF 与指数
+LIQ_TICKERS = ["SPHB", "SPLV", "XLY", "XLP", "XLK", "HYG", "IEF", "RSP", "SPY", "^VIX3M", "^MOVE"]
+RISK_RATIOS = [  # (分子, 分母, 键, 中文名, 含义)
+    ("SPHB", "SPLV", "highbeta", "高β / 低波", ">1 走强 = 风险偏好上升"),
+    ("XLY", "XLP", "discretionary", "可选消费 / 必需消费", ">1 走强 = 消费端偏进攻"),
+    ("XLK", "XLP", "tech_defensive", "科技 / 必需消费", ">1 走强 = 资金偏科技"),
+    ("HYG", "IEF", "credit", "高收益债 / 7-10年国债", ">1 走强 = 信用风险偏好上升"),
+    ("RSP", "SPY", "breadth", "等权 / 市值权", ">1 走强 = 上涨扩散、非少数巨头拉动"),
+]
+STYLE_GROUPS = {  # 风格三组（等权，成分来自 11 只 SPDR）
+    "defensive": ("防御（必需消费/公用/医疗/地产）", ["XLP", "XLU", "XLV", "XLRE"]),
+    "cyclical": ("周期（工业/材料/能源/金融）", ["XLI", "XLB", "XLE", "XLF"]),
+    "growth": ("成长（科技/通信/可选消费）", ["XLK", "XLC", "XLY"]),
+}
 SECTORS = [  # 11 只 SPDR（GICS 一级）
     ("XLK", "信息技术"), ("XLC", "通信服务"), ("XLY", "非必需消费"),
     ("XLP", "必需消费"), ("XLE", "能源"), ("XLV", "医疗保健"),
@@ -63,7 +77,7 @@ AI_THEMES = {  # AI 科技子主题（等权篮子）
     "infra": ("AI基建与电力", [("ANET", "Arista网络"), ("DELL", "戴尔"), ("SMCI", "超微电脑"),
                              ("VST", "Vistra"), ("CEG", "Constellation能源"), ("GEV", "GE Vernova")]),
 }
-US_POPULATION = 347_000_000  # Census 2025 口径静态估算，note 中标注
+FRED_KEY_FILE = WORKSPACE / "macro-workstation" / "config" / "fred_api_key.txt"
 
 # ---------------------------------------------------------------- HTTP
 def http_get(url: str, timeout: int = 20, retries: int = 2) -> bytes:
@@ -168,31 +182,140 @@ def curve_on_or_before(curves: dict[str, dict], target: datetime) -> tuple[str, 
         return None, None
     return best[1], curves[best[1]]
 
-def fetch_debt_history() -> list[dict]:
-    url = ("https://api.fiscaldata.treasury.gov/services/api/fiscal_service/"
-           "v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=260")
-    data = http_json(url).get("data", [])
-    return [{"date": r["record_date"], "total": float(r["tot_pub_debt_out_amt"])}
-            for r in data]
-
-def fetch_interest_expense() -> dict | None:
-    """财政部 Interest Expense on the Public Debt：最新记录日全部科目
-    的 fytd_expense_amt（本财年累计）求和 ≈ 年化利息支出。失败 → None。"""
+# ---------------------------------------------------------------- FRED / 流动性
+def fred_series(series_id: str, limit: int = 30) -> list[tuple[str, float]]:
+    """FRED 单序列 → [(YYYY-MM-DD, value)] 升序；失败返回 []。"""
     try:
-        url = ("https://api.fiscaldata.treasury.gov/services/api/fiscal_service/"
-               "v2/accounting/od/interest_expense?sort=-record_date&page[size]=60")
-        rows = http_json(url).get("data", [])
-        if not rows:
-            return None
-        latest_date = rows[0]["record_date"]
-        fy = rows[0]["record_fiscal_year"]
-        total = sum(float(r["fytd_expense_amt"]) for r in rows
-                    if r["record_date"] == latest_date and r["record_fiscal_year"] == fy)
-        return {"value": total if total > 0 else None, "as_of": latest_date,
-                "note": f"FY{fy} 财年累计利息支出（Treasury interest_expense 全科目求和）"}
+        key = FRED_KEY_FILE.read_text(encoding="utf-8").strip()
+        url = (f"https://api.stlouisfed.org/fred/series/observations?series_id={series_id}"
+               f"&api_key={key}&file_type=json&sort_order=desc&limit={limit}")
+        obs = http_json(url).get("observations", [])
+        out = [(o["date"], float(o["value"])) for o in obs if o["value"] not in (".", "")]
+        return sorted(out)
     except Exception as e:  # noqa: BLE001
-        print(f"  [warn] interest_expense: {e}", flush=True)
-        return None
+        print(f"  [warn] FRED {series_id}: {e}", flush=True)
+        return []
+
+def last_v(s: list[tuple[str, float]]) -> float | None:
+    return s[-1][1] if s else None
+
+def chg_v(s: list[tuple[str, float]], n: int) -> float | None:
+    return round(s[-1][1] - s[-1 - n][1], 4) if len(s) > n else None
+
+def value_on_or_before(s: list[tuple[str, float]], date: str) -> float | None:
+    v = None
+    for d, x in s:
+        if d <= date:
+            v = x
+        else:
+            break
+    return v
+
+def ratio_series(a: list[tuple[str, float]], b: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    ma, mb = dict(a), dict(b)
+    return [(d, ma[d] / mb[d]) for d in sorted(set(ma) & set(mb)) if mb[d]]
+
+def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
+                    mkt: dict[str, list[tuple[str, float]]]) -> dict:
+    """美元流动性与风险偏好：资金价格 / 数量 / 信用 / 波动 / 风格轮动。"""
+    sofr = fred_series("SOFR", 30)
+    effr = fred_series("EFFR", 30)
+    iorb = fred_series("IORB", 30)
+    rrp = fred_series("RRPONTSYD", 400)      # 十亿美元
+    tga = fred_series("WTREGEN", 400)        # 百万美元
+    res = fred_series("WRESBAL", 400)        # 百万美元（准备金）
+    walcl = fred_series("WALCL", 80)         # 百万美元（周频）
+    hy = fred_series("BAMLH0A0HYM2", 60)
+    vix3m = fred_series("VXVCLS", 30)
+
+    sofr_v, iorb_v = last_v(sofr), last_v(iorb)
+    funding = {
+        "sofr": {"value": sofr_v, "date": sofr[-1][0] if sofr else None,
+                 "chg20_bp": None if chg_v(sofr, 20) is None else round(chg_v(sofr, 20) * 100, 1)},
+        "effr": {"value": last_v(effr), "date": effr[-1][0] if effr else None},
+        "iorb": {"value": iorb_v, "date": iorb[-1][0] if iorb else None},
+        "sofr_iorb_bp": round((sofr_v - iorb_v) * 100, 1)
+                        if (sofr_v is not None and iorb_v is not None) else None,
+    }
+
+    balances, net_hist = None, []
+    if last_v(walcl) is not None:
+        w_bn = last_v(walcl) / 1000
+        t_bn = last_v(tga) / 1000 if tga else None
+        r_bn = last_v(rrp) if rrp else None
+        balances = {
+            "walcl": {"value_bn": round(w_bn, 1), "date": walcl[-1][0]},
+            "tga": {"value_bn": round(t_bn, 1), "date": tga[-1][0]} if t_bn is not None else None,
+            "rrp": {"value_bn": round(r_bn, 2), "date": rrp[-1][0]} if r_bn is not None else None,
+            "reserves": {"value_bn": round(last_v(res) / 1000, 1), "date": res[-1][0]} if res else None,
+            "net_liquidity_bn": round(w_bn - (t_bn or 0) - (r_bn or 0), 1),
+            "net_liquidity_hist": [],
+        }
+        for d, w in walcl:
+            t = value_on_or_before(tga, d)
+            r = value_on_or_before(rrp, d)
+            if t is None:
+                continue
+            balances["net_liquidity_hist"].append(
+                [d, round(w / 1000 - t / 1000 - (r or 0), 1)])
+
+    ratios = []
+    for num, den, key, name, meaning in RISK_RATIOS:
+        rs = ratio_series(mkt.get(num, []), mkt.get(den, []))
+        if not rs:
+            ratios.append({"key": key, "name": name, "meaning": meaning,
+                           "value": None, "d5": None, "d20": None, "spark": []})
+            continue
+        ratios.append({
+            "key": key, "name": name, "meaning": meaning,
+            "value": round(rs[-1][1], 4),
+            "d5": pct(rs[-1][1], rs[-6][1]) if len(rs) > 6 else None,
+            "d20": pct(rs[-1][1], rs[-21][1]) if len(rs) > 21 else None,
+            "spark": [round(v, 4) for _, v in rs[-20:]],
+        })
+
+    styles = []
+    for key, (name, members) in STYLE_GROUPS.items():
+        d5s, d20s = [], []
+        for s in members:
+            ser = sector_series.get(s, [])
+            a, b = ret_n(ser, 5), ret_n(ser, 20)
+            if a is not None:
+                d5s.append(a)
+            if b is not None:
+                d20s.append(b)
+        styles.append({"key": key, "name": name, "members": members,
+                       "d5": round(sum(d5s) / len(d5s), 2) if d5s else None,
+                       "d20": round(sum(d20s) / len(d20s), 2) if d20s else None})
+
+    smap = {x["key"]: x for x in styles}
+    g5, d5v = smap.get("growth", {}).get("d5"), smap.get("defensive", {}).get("d5")
+    g20, d20v = smap.get("growth", {}).get("d20"), smap.get("defensive", {}).get("d20")
+    spread5 = round(g5 - d5v, 2) if (g5 is not None and d5v is not None) else None
+    spread20 = round(g20 - d20v, 2) if (g20 is not None and d20v is not None) else None
+    state = None
+    if spread5 is not None:
+        state = "risk-off" if spread5 < -0.3 else ("risk-on" if spread5 > 0.3 else "neutral")
+
+    return {
+        "as_of": {"fred": max((x[-1][0] for x in (sofr, rrp, tga, walcl) if x), default=None),
+                  "vix3m": vix3m[-1][0] if vix3m else None},
+        "funding": funding,
+        "balances": balances,
+        "credit": {"hy_oas": last_v(hy),
+                   "hy_oas_chg20": None if chg_v(hy, 20) is None else round(chg_v(hy, 20) * 100, 1),
+                   "date": hy[-1][0] if hy else None},
+        "vol": {"move": (mkt.get("^MOVE") or [(None, None)])[-1][1],
+                "vix": (mkt.get("^VIX") or [(None, None)])[-1][1],
+                "vix3m": vix3m[-1][1] if vix3m else None,
+                "term": round(((mkt.get("^VIX") or [(None, None)])[-1][1] or 0)
+                              - (vix3m[-1][1] if vix3m else 0), 2)
+                        if vix3m and mkt.get("^VIX") else None},
+        "ratios": ratios,
+        "styles": styles,
+        "rotation": {"growth_minus_defensive_5d": spread5,
+                     "growth_minus_defensive_20d": spread20, "state": state},
+    }
 
 # ---------------------------------------------------------------- ACM 期限溢价
 def fetch_acm_tp10() -> dict | None:
@@ -228,7 +351,7 @@ def main() -> int:
     print("[1/6] Yahoo 行情采集…", flush=True)
     series: dict[str, list[tuple[str, float]]] = {}
     all_tickers = ([s for s, _, _ in INDICES] + [s for s, _, _ in CROSS]
-                   + [s for s, _ in SECTORS] + [s for s, _ in MAG7]
+                   + [s for s, _ in SECTORS] + [s for s, _ in MAG7] + LIQ_TICKERS
                    + [s for _, members in AI_THEMES.values() for s, _ in members])
     for sym in sorted(set(all_tickers)):
         series[sym] = yahoo_daily(sym)
@@ -294,33 +417,14 @@ def main() -> int:
         })
     themes.sort(key=lambda t: (t["d5"] is None, -(t["d5"] or 0)))
 
-    print("[5/6] 美债：时钟 + 收益率曲线 + 三因子…", flush=True)
-    debt_hist, interest, acm = [], None, None
-    try:
-        debt_hist = fetch_debt_history()
-    except Exception as e:  # noqa: BLE001
-        notes.append(f"债务时钟：Treasury Fiscal Data 获取失败（{e}），本日显示「—」")
-    interest = fetch_interest_expense()
-    if interest and interest.get("value") is None:
-        interest = None
-    if interest is None:
-        notes.append("年净利息支出：Treasury interest_expense 端点不可用，显示「—」")
+    print("[5/6] 美元流动性 + 风险偏好…", flush=True)
+    liquidity = fetch_liquidity(dict(series), series)
+    if not liquidity.get("balances"):
+        notes.append("流动性数量（净流动性）：FRED WALCL/TGA/RRP 序列不可用，显示「—」")
+    if liquidity.get("funding", {}).get("sofr") is None:
+        notes.append("资金价格：FRED SOFR/IORB 不可用，显示「—」")
 
-    debt_block = None
-    if debt_hist:
-        latest = debt_hist[0]
-        recent = debt_hist[:30]
-        per_day = (recent[0]["total"] - recent[-1]["total"]) / max(len(recent) - 1, 1)
-        debt_block = {
-            "total": latest["total"], "as_of": latest["date"],
-            "per_second_rate": round(per_day / 86400, 2),
-            "per_capita": round(latest["total"] / US_POPULATION, 0),
-            "population_note": f"人口按 {US_POPULATION / 1e8:.2f} 亿静态估算（Census 2025 口径）",
-            "interest_expense": interest,
-            "history": [{"date": r["date"], "total": r["total"]} for r in reversed(debt_hist)],
-        }
-        notes.append("债务/GDP：GDP 需 FRED 季度序列，当前 FRED 维护中，显示「—」")
-
+    print("[5b/6] 美债收益率曲线 + 三因子…", flush=True)
     curves, curves_real = {}, {}
     for yr in (datetime.now(CN_TZ).year - 1, datetime.now(CN_TZ).year):
         try:
@@ -398,7 +502,7 @@ def main() -> int:
         "market": {"indices": indices, "cross": cross},
         "sectors": {"grid": sector_grid, "roll": sector_roll},
         "ai_tech": {"mag7": mag7, "stocks": ai_stocks, "themes": themes},
-        "debt": debt_block,
+        "liquidity": liquidity,
         "rates": rates_block,
         "calls": None,  # 研判由后续流程补充，前端显示占位
     }

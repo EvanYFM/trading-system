@@ -3,7 +3,9 @@
 > **用途**：交付/协作/断点续跑的完整操作手册，对齐 `docs/ashare-data-pipeline-handoff.md` 体例。
 > **线上**：https://evanyfm.github.io/futures-workstation/us-market/ （主站「美股美债」标签页，iframe 嵌入）
 > **调度**：WorkBuddy 定时自动化，每周二至周六 07:00（北京时间，美股交易日次日）
-> **首次上线**：2026-10-21（P0–P3：核心五模块 U1/U2/U2b/B1/B2/B3）
+> **首次上线**：2026-10-21（核心五模块 U1/U2/U2b/B1/B2/B3）
+> **2026-10-23 改版**：**删除债务时钟**；新增「④ 美元流动性与风险偏好」（资金价格/净流动性/信用波动/风格轮动）；
+> 收益率曲线加关键期限矩阵。快照契约同步：删 `debt`，增 `liquidity`。
 
 ---
 
@@ -39,23 +41,29 @@
 
 | 数据 | 源 | 认证 | 降级 |
 |------|----|------|------|
-| 指数/ETF/个股/VIX/DXY/黄金/原油 | Yahoo v8 chart API | 无需 | 单 symbol 失败该字段显示「—」（逐 symbol 隔离，不拖垮全量） |
-| 美债全期限名义/实际收益率 | home.treasury.gov 日度 CSV（2025+2026 两年） | 无需 | 该年获取失败 → notes 标注，B2/B3 显示「—」 |
-| 债务总额/时钟增速 | Treasury Fiscal Data `debt_to_penny`（260 条） | 无需 | 失败 → 时钟「—」 |
-| 年利息支出 | Treasury `interest_expense`（FY 累计全科目求和） | 无需 | 失败 → 「—」 |
+| 指数/ETF/个股/VIX/DXY/黄金/原油/MOVE | Yahoo v8 chart API | 无需 | 单 symbol 失败该字段显示「—」（逐 symbol 隔离，不拖垮全量） |
+| 美债全期限名义/实际收益率 | home.treasury.gov 日度 CSV（2025+2026 两年） | 无需 | 该年获取失败 → notes 标注，曲线/三因子显示「—」 |
 | 期限溢价 ACMTP10 | NY Fed ACMTermPremium.xls（日度表，10MB，xlrd 解析） | 无需 | 失败 → 三因子中该项「—」 |
-| 债务/GDP、赤字 | FRED（GFDEBTN/GDP、MTSDS133FMS） | `macro-workstation/config/fred_api_key.txt` | **2026-10-21 FRED 全站在维护**，该两项暂显示「—」，恢复后脚本优先走 FRED |
+| 资金价格：SOFR / EFFR / IORB | FRED `SOFR` / `EFFR` / `IORB` | `macro-workstation/config/fred_api_key.txt` | 失败 → 资金价格卡「—」并写 notes |
+| 流动性数量：WALCL / WTREGEN（TGA）/ RRPONTSYD / WRESBAL | FRED（周频/日频） | 同上 | 失败 → 净流动性图隐藏并写 notes |
+| 信用：高收益债利差 | FRED `BAMLH0A0HYM2` | 同上 | 失败 → 「—」 |
+| 波动：VIX / VIX3M / MOVE | Yahoo `^VIX` `^MOVE`；FRED `VXVCLS` | 同上 | 失败 → 「—」 |
 
-**当前「—」项**：债务/GDP（FRED 维护中）、盘中手动运行时的当日涨跌（自动调度 07:00 跑则无此问题）。
+**说明**：2026-10-23 起 FRED 已恢复（10-21 实测全站维护，10-23 全面可用）。
+`GSFCI`（高盛金融条件指数）FRED 返回 400，未接入；如需金融条件代理，用 NFCI 替代（已验证可取）。
 
 ## 4. 快照契约要点
 
-必含顶层键：`date / date_display / generated_at / meta_chips / notes / market / sectors / ai_tech / debt / rates / calls`
+必含顶层键：`date / date_display / generated_at / meta_chips / notes / market / sectors / ai_tech / liquidity / rates / calls`
+（**2026-10-23 起 `debt` 键移除**；旧快照 20261021 仍含 debt，前端自动忽略。）
 
 - `market.indices[].{key,name,price,d1,d5,d20,d60,rs20,spark}`；`market.cross[]` 同构（无 rs20）
 - `sectors.grid[]`（11 只 SPDR 指标块）；`sectors.roll.{dates,rows[].cells}`（5 日逐日涨跌）
 - `ai_tech.{mag7[],stocks[](19 只带 theme 标记),themes[](等权篮子 d5/d20/up20_count)}`；themes 已按 d5 降序
-- `debt.{total,as_of,per_second_rate,per_capita,population_note,interest_expense,history[]}`（history 260 条）
+- `liquidity.{as_of,funding{sofr{value,date,chg20_bp},effr,iorb,sofr_iorb_bp},balances{walcl,tga,rrp,reserves,net_liquidity_bn,net_liquidity_hist[]},credit{hy_oas,hy_oas_chg20,date},vol{move,vix,vix3m,term},ratios[{key,name,meaning,value,d5,d20,spark}],styles[{key,name,members,d5,d20}],rotation{growth_minus_defensive_5d,_20d,state}}`
+  - ratios 键：highbeta（SPHB/SPLV）、discretionary（XLY/XLP）、tech_defensive（XLK/XLP）、credit（HYG/IEF）、breadth（RSP/SPY）
+  - styles 键：defensive（XLP/XLU/XLV/XLRE）、cyclical（XLI/XLB/XLE/XLF）、growth（XLK/XLC/XLY），等权
+  - `rotation.state ∈ {risk-on, risk-off, neutral}`：成长−防御 5日 <−0.3pp = risk-off，>0.3pp = risk-on
 - `rates.{curve,curve_1w,curve_1m,curve_1y,spreads{ s2s10,s3m10,inverted },hist_10y,hist_2y,real10,breakeven10,term_premium10,factor_hist{nominal,real,breakeven}}`
 - `calls`：机器管线恒为 null；研判由复盘流程后续写入（cards[{tag,cls,t,b,e}] + sig），前端有才渲染
 
@@ -63,14 +71,16 @@
 
 1. **盘中运行口径**：Yahoo 当日 K 线为盘中未完成数据。自动调度 07:00（北京时间）跑拿到的才是完整收盘。手动 `--force` 重建盘中快照会覆盖收盘快照——**避免在美股开盘时段（北京时间 21:30–次日 05:00，夏令时）跑 --force**。
 2. **ACM 文件 10MB**：每日下载一次，xlrd 解析秒级。若 NY Fed 改版 `.xls` 链接，先 curl 确认仍 200。
-3. **FRED 维护期**（2026-10-21 实测全站 Site Maintenance）：`fredgraph.csv` 与 api 端点均不可用， debts/GDP 显示「—」属预期，恢复后自动回填。
-4. **Yahoo 限流**：逐 symbol 0.25s 间隔 + 单 symbol 失败隔离。若大面积失败，降并发/加间隔重跑。
-5. **xlrd 依赖**：已 vendor 到 `scripts/vendor/`，零安装；不要 pip 装到全局。
-6. **幂等退出会掩盖盘中快照**（2026-10-22 实测）：若某日快照已在**盘中**生成（如 23:16 北京时间 = 11:16 美东），
+3. **FRED 维护期**（2026-10-21 曾全站 Site Maintenance，10-23 已恢复）：API 与 fredgraph.csv 同时不可用时，流动性模块整体降级为「—」并写 notes，属预期；恢复后自动回填。IORB 的发布日期可能比 SOFR 早一天（政策利率提前公布），卡片按各自日期标注。
+4. **净流动性口径**：`WALCL(bn) − TGA(bn) − ON RRP(bn)`。WALCL/WTREGEN/WRESBAL 为百万美元 → /1000；RRPONTSYD 本身为十亿美元。净值单位十亿美元。
+5. **风险偏好判读**：单看比值 5 日变化易受噪声影响，需与「成长−防御」风格差、HY OAS 20日变化、VIX 期限结构交叉验证；`state` 只是机械阈值（±0.3pp），不是结论。
+6. **Yahoo 限流**：逐 symbol 0.25s 间隔 + 单 symbol 失败隔离。若大面积失败，降并发/加间隔重跑。
+7. **xlrd 依赖**：已 vendor 到 `scripts/vendor/`，零安装；不要 pip 装到全局。
+8. **幂等退出会掩盖盘中快照**（2026-10-22 实测）：若某日快照已在**盘中**生成（如 23:16 北京时间 = 11:16 美东），
    次日 07:00 调度不带 `--force` 时会直接「已存在，幂等退出」，线上将长期停留在盘中价。
    判定方法：读快照 `generated_at`，若其落在美东盘口时段（北京 21:30–次日 05:00，夏令时），
    则在收盘后一次调度用 `--force` 重建；07:00 不在禁跑窗口内，安全。反例证据：重建后 SPX 7742.42→7757.17、债务 as_of 前移一日。
-7. **git 发布**：快照提交**不要用 `data:` 前缀**——guard-data-publish 白名单只放行 `data/**`（仓库根 data 目录），`us-market/data/**` 不在其内会被拒（同 a-share 先例：其提交用 `a-share(每日快照):` 前缀，守门跳过非 data: 提交）。正确姿势：提交信息 `us-market: publish YYYYMMDD ...`，且只 add `us-market/data/**`；子站前端/主站改动走独立 `feat:` 提交；push 前必 `git pull --rebase origin main`。
+9. **git 发布**：快照提交**不要用 `data:` 前缀**——guard-data-publish 白名单只放行 `data/**`（仓库根 data 目录），`us-market/data/**` 不在其内会被拒（同 a-share 先例：其提交用 `a-share(每日快照):` 前缀，守门跳过非 data: 提交）。正确姿势：提交信息 `us-market: publish YYYYMMDD ...`，且只 add `us-market/data/**`；子站前端/主站改动走独立 `feat:` 提交；push 前必 `git pull --rebase origin main`。
 
 ## 6. 手工发布等价命令
 
