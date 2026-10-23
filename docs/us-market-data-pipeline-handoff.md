@@ -17,6 +17,7 @@
 已有网站优化/
 ├── trading-system-fresh/               # 私有源码仓（管线所在）
 │   ├── scripts/fetch_us_market_daily.py   # 采集+计算+组装 一体脚本（唯一入口）
+│   ├── scripts/apply_us_market_calls.py   # 每日研判校验合并（calls 字段）
 │   └── scripts/vendor/xlrd/               # ACM .xls 解析（纯 Python，已固化）
 └── futures-workstation-deploy2/        # 公开部署仓（= GitHub EvanYFM/futures-workstation）
     └── us-market/                         # 子站（自包含，与 a-share 同构）
@@ -35,7 +36,8 @@
 |---|------|------|------|
 | 1 | 采集计算 | `python scripts/fetch_us_market_daily.py` | 唯一脚本，内部 6 步：Yahoo 行情 → 指数/跨资产 → 板块 → 七巨头/AI → 美债 → 组装 |
 | 2 | 幂等判断 | 脚本内自检 | 当日快照已存在 → 静默退出；`--force` 强制重建 |
-| 3 | 发布 | 自动化内完成 | 仅 `us-market/data/**` 入 `us-market:` 提交（**禁用 `data:` 前缀**）→ `git pull --rebase` → push |
+| 3 | **生成研判** | `python scripts/apply_us_market_calls.py --file tmp/calls_<date>.json --date <date>` | 由自动化 agent 在快照基础上写 3 条 cards + sig；脚本校验结构与数字密度后写入 `calls`（缺省留空会导致第⑧板块只显示占位） |
+| 4 | 发布 | 自动化内完成 | 仅 `us-market/data/**` 入 `us-market:` 提交（**禁用 `data:` 前缀**）→ `git pull --rebase` → push |
 
 手工发布等价命令见 §6。休市日：Yahoo 最新交易日 == 已有最新快照 → 幂等退出，无需人工干预。
 
@@ -76,7 +78,10 @@
   - 观察池分组：breadth（RSP/IWM/SPY）· defensive（SCHD/VTV/XLU/XLV/XLP/IXJ）· real_assets（TIP/GSG/PICK）· ai_offense（SMH/SOXX/DRAM/MTUM/SPHB/XLK）
   - **离散度 z≥2 是跟踪池口径（约 55 只），不是全市场成分股**；用于相对比较，不可等同于「155 只标普成分股 >2σ」的官方统计
 - `rates.{curve,curve_1w,curve_1m,curve_1y,spreads{ s2s10,s3m10,inverted },hist_10y,hist_2y,real10,breakeven10,term_premium10,factor_hist{nominal,real,breakeven}}`
-- `calls`：机器管线恒为 null；研判由复盘流程后续写入（cards[{tag,cls,t,b,e}] + sig），前端有才渲染
+- `calls`：`{cards:[{tag,cls,t,b,e}]×3, sig:{t,b}}`；机器管线产出时恒为 null，由自动化 agent 撰写后经
+  `scripts/apply_us_market_calls.py` 合并（第三方 AI 接手时**必须补这一步**，否则第⑧板块只有占位文案）。
+  校验规则：cards 3–4 条、cls ∈ {over,watch,reduce}、每条 b ≥40 字（强制引用快照数字）、sig 双字段齐全。
+  主题分配：结构 / 利率 / 流动性 各一条；e 必须写可执行的确认或证伪阈值。
 
 ## 5. 已知工程坑
 
@@ -103,7 +108,8 @@
 
 ```bash
 cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
-"C:/Users/29266/.workbuddy/binaries/python/versions/3.13.12/python.exe" scripts/fetch_us_market_daily.py
+"C:/Users/29266/.workbuddy/binaries/python/versions/3.13.12/python.exe" scripts/fetch_us_market_daily.py && \
+"C:/Users/29266/.workbuddy/binaries/python/versions/3.13.12/python.exe" scripts/apply_us_market_calls.py --file tmp/calls_<YYYYMMDD>.json --date <YYYYMMDD>
 cd "C:/Users/29266/WorkBuddy/已有网站优化/futures-workstation-deploy2" && \
 git add us-market/data && \
 git commit -m "us-market: publish <YYYYMMDD> 美股美债快照" && \
