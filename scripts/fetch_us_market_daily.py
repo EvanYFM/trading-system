@@ -18,6 +18,7 @@ import argparse
 import html as html_lib
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -317,11 +318,23 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
     }
 
 # ---------------------------------------------------------------- 广度 / 估值 / 事件
-SP100_FALLBACK = """AAPL MSFT NVDA AMZN GOOGL META TSLA AVGO BRK-B LLY JPM V UNH XOM WMT MA
-JNJ PG HD COST ORCL ABBV BAC KO NFLX AMD CRM CVX MRK ADBE PEP TMO LIN CSCO ACN MCD ABT
-WFC DHR DIS AMGN INTU CAT VZ QCOM IBM TXN PM NEE RTX HON UPS LOW SPGI GS BLK AXP AMAT
-BA SBUX DE GILD MDT LMT SYK ISRG TJX ADI VRTX PLD C BK NOW GE MU PLTR ANET PANW KLAC
-SNPS CDNS MRVL CRWD ADSK FTNT NXPI ASML TSM ARM SMH XLE""".split()
+# S&P100（OEX）近似口径：蓝筹 100 只，季度复核一次；官方名单需 S&P DJI 授权/付费源，
+# 若无法维护可切换全成分股口径：US_BREADTH_UNIVERSE=sp500 或 --breadth-universe sp500
+SP100_LIST = """AAPL MSFT NVDA GOOGL AMZN META TSLA AVGO ORCL CRM ADBE AMD INTC QCOM TXN MU AMAT
+LRCX KLAC ADI NOW INTU IBM CSCO ACN NFLX DIS CMCSA TMUS VZ T BRK-B JPM V MA BAC WFC GS MS
+AXP BLK SPGI C SCHW CB PGR USB LLY UNH JNJ ABBV MRK PFE TMO ABT DHR AMGN GILD VRTX REGN
+ISRG MDT SYK BMY WMT COST PG KO PEP PM MO MCD SBUX NKE HD LOW TGT TJX CAT DE HON UPS RTX
+LMT GE BA UNP XOM CVX COP SLB LIN NEE DUK SO""".split()
+BREADTH_UNIVERSE = os.environ.get("US_BREADTH_UNIVERSE", "sp100").strip().lower()
+
+def fetch_sp100_symbols() -> list[str]:
+    return sorted(set(SP100_LIST))
+
+def pick_universe(kind: str) -> tuple[list[str], str]:
+    """返回 (成分列表, 口径标签)。sp500=维基官方成分；sp100=自维护蓝筹近似。"""
+    if kind == "sp500":
+        return fetch_sp500_symbols(), "S&P 500（全成分股）"
+    return fetch_sp100_symbols(), "S&P 100（OEX 近似，季度复核）"
 
 def fetch_sp500_symbols() -> list[str]:
     """S&P 500 成分股（维基 wikitext）；失败回退 S&P100 静态清单。"""
@@ -368,7 +381,8 @@ def yahoo_batch(symbols: list[str], workers: int = 8) -> dict[str, list[tuple[st
         return dict(ex.map(one, symbols))
 
 def build_breadth(symbols: list[str], series: dict[str, list[tuple[str, float]]],
-                  spx: list[tuple[str, float]]) -> dict:
+                  spx: list[tuple[str, float]], universe_label: str = "",
+                  universe_key: str = "sp100") -> dict:
     """真实广度：全成分股口径的涨跌家数与均线/新高新低。"""
     if not spx:
         return {"error": "no spx"}
@@ -412,7 +426,11 @@ def build_breadth(symbols: list[str], series: dict[str, list[tuple[str, float]]]
         "adv_ratio": pct(adv, used),
         "pct_above_20": pct(a20, n20), "pct_above_50": pct(a50, n50), "pct_above_200": pct(a200, n200),
         "hi_52w": hi52, "lo_52w": lo52,
-        "note": f"口径：S&P500 成分股 {used}/{len(symbols)} 只（近1年日线）；停牌/退市/取数失败自动剔除",
+        "universe_key": universe_key,
+        "universe_label": universe_label or "S&P 500（全成分股）",
+        "note": f"口径：{universe_label or 'S&P500'} {used}/{len(symbols)} 只（近1年日线）；停牌/退市/取数失败自动剔除",
+        "upgrade": ("如需全成分股：环境变量 US_BREADTH_UNIVERSE=sp500，或 --breadth-universe sp500（约 80 秒）")
+                    if universe_key != "sp500" else "如需加速：--breadth-universe sp100（约 15 秒）",
     }
 
 def build_valuation(real10: float | None) -> dict | None:
@@ -761,6 +779,8 @@ def fetch_acm_tp10() -> dict | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--breadth-universe", default=BREADTH_UNIVERSE, choices=["sp100", "sp500"],
+                    help="广度口径：sp100（默认，约15s）或 sp500（全成分股，约80s）")
     ap.add_argument("--out-dir", default=str(DEPLOY_DATA))
     args = ap.parse_args()
     out_dir = Path(args.out_dir)
@@ -926,9 +946,11 @@ def main() -> int:
     print("[5c/6] 真实广度 / 估值 / 事件日历…", flush=True)
     breadth, valuation = None, None
     try:
-        sp_symbols = fetch_sp500_symbols()
-        breadth_series = yahoo_batch(sp_symbols, workers=8)
-        breadth = build_breadth(sp_symbols, breadth_series, spx)
+        sp_symbols, univ_label = pick_universe(args.breadth_universe)
+        print(f"  广度口径 = {univ_label}（{len(sp_symbols)} 只）", flush=True)
+        breadth_series = yahoo_batch(sp_symbols, workers=10 if len(sp_symbols) <= 120 else 8)
+        breadth = build_breadth(sp_symbols, breadth_series, spx,
+                                univ_label, args.breadth_universe)
     except Exception as e:  # noqa: BLE001
         notes.append(f"真实广度：成分股批量取数失败（{e}），显示「—」")
     try:
