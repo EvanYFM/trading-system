@@ -27,6 +27,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEPLOY_DATA = REPO_ROOT.parent / "futures-workstation-deploy2" / "us-market" / "data"
 ALLOWED_CLS = {"over", "watch", "reduce"}
+ALLOWED_H = {"1D", "5D", "20D", "1D / 5D", "5D / 20D", "20-60D"}
 
 
 def validate(calls: dict) -> list[str]:
@@ -41,6 +42,8 @@ def validate(calls: dict) -> list[str]:
                 errs.append(f"cards[{i}].{k} 缺失或为空")
         if c.get("cls") not in ALLOWED_CLS:
             errs.append(f"cards[{i}].cls={c.get('cls')!r} 非法，应为 {sorted(ALLOWED_CLS)}")
+        if c.get("h") is not None and c.get("h") not in ALLOWED_H:
+            errs.append(f"cards[{i}].h={c.get('h')!r} 非法，应为 {sorted(ALLOWED_H)} 或省略")
         if len(str(c.get("b", ""))) < 40:
             errs.append(f"cards[{i}].b 过短（<40 字），研判需给出数据依据")
     sig = calls.get("sig")

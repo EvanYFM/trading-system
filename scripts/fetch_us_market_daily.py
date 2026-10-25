@@ -50,12 +50,12 @@ CROSS = [
 # 流动性/风险偏好模块所需 ETF 与指数
 LIQ_TICKERS = ["SPHB", "SPLV", "XLY", "XLP", "XLK", "HYG", "IEF", "RSP", "SPY",
                "^VIX3M", "^MOVE", "HG=F", "JPY=X"]  # HG=铜, JPY=X 即 USD/JPY
-RISK_RATIOS = [  # (分子, 分母, 键, 中文名, 含义)
-    ("SPHB", "SPLV", "highbeta", "高β / 低波", ">1 走强 = 风险偏好上升"),
-    ("XLY", "XLP", "discretionary", "可选消费 / 必需消费", ">1 走强 = 消费端偏进攻"),
-    ("XLK", "XLP", "tech_defensive", "科技 / 必需消费", ">1 走强 = 资金偏科技"),
-    ("HYG", "IEF", "credit", "高收益债 / 7-10年国债", ">1 走强 = 信用风险偏好上升"),
-    ("RSP", "SPY", "breadth", "等权 / 市值权", ">1 走强 = 上涨扩散、非少数巨头拉动"),
+RISK_RATIOS = [  # (分子, 分母, 键, 中文名, 含义) —— 只看比值变化，绝对水平无统一经济含义
+    ("SPHB", "SPLV", "highbeta", "高β / 低波", "比值上行 = 风险偏好抬升"),
+    ("XLY", "XLP", "discretionary", "可选消费 / 必需消费", "比值上行 = 消费端偏进攻"),
+    ("XLK", "XLP", "tech_defensive", "科技 / 必需消费", "比值上行 = 资金偏科技"),
+    ("HYG", "IEF", "credit", "高收益债 / 7-10年国债", "比值上行 = 信用风险偏好抬升"),
+    ("RSP", "SPY", "breadth", "等权 / 市值权", "比值上行 = 等权相对占优（相对结构，非完整广度）"),
 ]
 STYLE_GROUPS = {  # 风格三组（等权，成分来自 11 只 SPDR）
     "defensive": ("防御（必需消费/公用/医疗/地产）", ["XLP", "XLU", "XLV", "XLRE"]),
@@ -267,14 +267,23 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
         m = sum(d1s) / len(d1s)
         cs_std = round((sum((x - m) ** 2 for x in d1s) / (len(d1s) - 1)) ** 0.5, 2)
 
+    sector_up = sum(1 for s, _ in SECTORS
+                    if (ret_n(series.get(s, []), 1) or 0) > 0)
+    ai_vs_spx = round(ai_d1 - spx_d1, 2) if (ai_d1 is not None and spx_d1 is not None) else None
+
+    # 判定顺序：结构分化 → 分化回落 → 全面避险 → 全面 risk-on → 窄幅抱团
+    # 说明：RSP/SPY 只是「相对结构」线索，不等于完整市场广度（上涨家数/均线广度需成分股数据）
     regime = {"code": "unknown", "label": "数据不足", "desc": ""}
     if spx_d1 is not None and spread is not None:
         if spx_d1 < 0 and spread > 0.2:
             regime = {"code": "structural-deai", "label": "结构性去AI",
                       "desc": "指数下跌但等权上涨——抛压集中在权重/AI 链，多数个股在涨"}
+        elif spx_d1 < 0 and ((ai_vs_spx or 0) > 0.3 or sector_up >= 3):
+            regime = {"code": "mixed-pullback", "label": "分化回落",
+                      "desc": "指数与等权同跌，但 AI 链或部分板块逆势——不是全市场同向失血"}
         elif spx_d1 < 0:
             regime = {"code": "broad-riskoff", "label": "全面避险",
-                      "desc": "指数与宽度同跌——抛压扩散至全市场"}
+                      "desc": "指数与等权同跌且逆势板块稀少——抛压接近全市场"}
         elif spread > 0.2:
             regime = {"code": "broad-riskon", "label": "全面风险偏好回升",
                       "desc": "指数与宽度同涨——上涨扩散"}
@@ -293,12 +302,13 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
 
     return {
         "as_of": spx[-1][0] if spx else None,
-        "index": {"spx_d1": spx_d1, "rsp_d1": rsp_d1, "spy_d1": spy_d1, "spread": spread},
-        "ai_chain": {"basket_d1": ai_d1,
-                     "vs_spx_d1": round(ai_d1 - spx_d1, 2) if (ai_d1 is not None and spx_d1 is not None) else None},
+        "index": {"spx_d1": spx_d1, "rsp_d1": rsp_d1, "spy_d1": spy_d1, "spread": spread,
+                  "sector_up": sector_up, "sector_total": len(SECTORS)},
+        "ai_chain": {"basket_d1": ai_d1, "vs_spx_d1": ai_vs_spx},
         "non_ai": {"basket_d1": non_ai_d1},
         "dispersion": {"cs_std": cs_std, "z2_count": z2, "universe": len(universe),
-                       "note": f"z≥2 口径基于跟踪池 {len(universe)} 只（非全市场成分股）"},
+                       "note": f"z≥2 与横截面标准差基于跟踪池 {len(universe)} 只，非全市场成分股"},
+        "breadth_note": "RSP−SPY 为相对结构线索；完整广度需上涨家数、50/200 日均线上方占比与新高新低（成分股数据，未接入）",
         "regime": regime,
         "watchlist": watch,
     }
@@ -375,6 +385,10 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
             "rrp": {"value_bn": round(r_bn, 2), "date": rrp[-1][0]} if r_bn is not None else None,
             "reserves": {"value_bn": round(last_v(res) / 1000, 1), "date": res[-1][0]} if res else None,
             "net_liquidity_bn": round(w_bn - (t_bn or 0) - (r_bn or 0), 1),
+            "dates": {"walcl": walcl[-1][0], "tga": tga[-1][0] if tga else None,
+                      "rrp": rrp[-1][0] if rrp else None,
+                      "reserves": res[-1][0] if res else None},
+            "note": "代理指标：净流动性≠银行准备金、≠流入股市的资金；WALCL/TGA 周频、RRP 日频，时点不完全对齐",
             "net_liquidity_hist": [],
         }
         for d, w in walcl:
@@ -423,6 +437,21 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     if spread5 is not None:
         state = "risk-off" if spread5 < -0.3 else ("risk-on" if spread5 > 0.3 else "neutral")
 
+    # VIX 期限结构：优先用 Yahoo 同日 VIX3M，日期不一致则不做判断（避免跨日误读）
+    vix_ser = mkt.get("^VIX") or []
+    vix3m_y = mkt.get("^VIX3M") or []
+    vix_val = vix_ser[-1][1] if vix_ser else None
+    vix_date = vix_ser[-1][0] if vix_ser else None
+    if vix3m_y and vix_date and vix3m_y[-1][0] == vix_date:
+        vix3m_val, vix3m_date, vix3m_src = vix3m_y[-1][1], vix3m_y[-1][0], "Yahoo ^VIX3M"
+    else:
+        vix3m_val = vix3m[-1][1] if vix3m else None
+        vix3m_date = vix3m[-1][0] if vix3m else None
+        vix3m_src = "FRED VXVCLS"
+    term = (round(vix_val - vix3m_val, 2)
+            if (vix_val is not None and vix3m_val is not None and vix_date == vix3m_date) else None)
+    term_note = None if term is not None else "VIX 与 VIX3M 日期不一致，不做期限结构判断"
+
     # 尾部风险定价与期权情绪（CBOE）
     skew = fetch_cboe_history("SKEW")
     vvix = fetch_cboe_history("VVIX")
@@ -452,11 +481,9 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
                    "hy_oas_chg20": None if chg_v(hy, 20) is None else round(chg_v(hy, 20) * 100, 1),
                    "date": hy[-1][0] if hy else None},
         "vol": {"move": (mkt.get("^MOVE") or [(None, None)])[-1][1],
-                "vix": (mkt.get("^VIX") or [(None, None)])[-1][1],
-                "vix3m": vix3m[-1][1] if vix3m else None,
-                "term": round(((mkt.get("^VIX") or [(None, None)])[-1][1] or 0)
-                              - (vix3m[-1][1] if vix3m else 0), 2)
-                        if vix3m and mkt.get("^VIX") else None,
+                "vix": vix_val, "vix_date": vix_date,
+                "vix3m": vix3m_val, "vix3m_date": vix3m_date, "vix3m_src": vix3m_src,
+                "term": term, "term_note": term_note,
                 "skew": last_v(skew), "skew_date": skew[-1][0] if skew else None,
                 "vvix": last_v(vvix), "vvix_date": vvix[-1][0] if vvix else None,
                 "put_call": put_call},
@@ -544,7 +571,14 @@ def main() -> int:
                 prev = series[s][idx[0] - 1][1] if idx and idx[0] > 0 else None
             cur = hist.get(d)
             cells.append(pct(cur, prev) if (cur and prev) else None)
-        sector_roll["rows"].append({"ticker": s, "name": n, "cells": cells})
+        # 5 日累计用复利，不用日涨跌简单相加（两者在波动大时排序会反转）
+        cum = None
+        if all(c is not None for c in cells):
+            prod = 1.0
+            for c in cells:
+                prod *= (1 + c / 100)
+            cum = round((prod - 1) * 100, 2)
+        sector_roll["rows"].append({"ticker": s, "name": n, "cells": cells, "cum": cum})
 
     print("[4/6] 七巨头与 AI 科技股…", flush=True)
     mag7 = [{"ticker": s, "name": n, **ticker_block(series.get(s, []), spx20, spark=20)}

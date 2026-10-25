@@ -65,16 +65,20 @@
 （**2026-10-23 起 `debt` 键移除**；旧快照 20261021 仍含 debt，前端自动忽略。）
 
 - `market.indices[].{key,name,price,d1,d5,d20,d60,rs20,spark}`；`market.cross[]` 同构（无 rs20）
-- `sectors.grid[]`（11 只 SPDR 指标块）；`sectors.roll.{dates,rows[].cells}`（5 日逐日涨跌）
+- `sectors.grid[]`（11 只 SPDR 指标块）；`sectors.roll.{dates,rows[].cells,cum}`（5 日逐日涨跌 + **复利累计** `cum`；排序必须用 cum，日涨跌简单相加会在波动大时反转顺序，如 2026-10-23 的 XLP/XLB）
 - `ai_tech.{mag7[],stocks[](19 只带 theme 标记),themes[](等权篮子 d5/d20/up20_count)}`；themes 已按 d5 降序
-- `liquidity.{as_of,funding{sofr{value,date,chg20_bp},effr,iorb,sofr_iorb_bp},balances{walcl,tga,rrp,reserves,net_liquidity_bn,net_liquidity_hist[]},credit{hy_oas,hy_oas_chg20,date},vol{move,vix,vix3m,term,skew,skew_date,vvix,vvix_date,put_call{total,index,equity}},cross_asset[{key,name,meaning,value,d5,d20,spark}],ratios[{key,name,meaning,value,d5,d20,spark}],styles[{key,name,members,d5,d20}],rotation{growth_minus_defensive_5d,_20d,state}}`
+- `liquidity.{as_of,funding{sofr{value,date,chg20_bp},effr,iorb,sofr_iorb_bp},balances{walcl,tga,rrp,reserves,net_liquidity_bn,net_liquidity_hist[],dates{},note},credit{hy_oas,hy_oas_chg20,date},vol{move,vix,vix_date,vix3m,vix3m_date,vix3m_src,term,term_note,skew,skew_date,vvix,vvix_date,put_call{total,index,equity}},cross_asset[],ratios[],styles[],rotation{...}}`
+  - `vol.term` 仅在 VIX 与 VIX3M **同一交易日**时计算（优先 Yahoo 同日 ^VIX3M，回退 FRED VXVCLS 并带各自日期）；日期不一致时 `term=null` + `term_note`，**禁止据此判断期限结构**
+  - `balances.dates` 记录 WALCL/TGA/RRP/准备金各自时点；`balances.note` 声明「代理指标，非银行准备金、非股市资金流」
   - `cross_asset`：copper_gold（`HG/GC×1000`，上行=增长/再通胀）、usdjpy（`JPY=X`，急跌=套息平仓）
   - ratios 键：highbeta（SPHB/SPLV）、discretionary（XLY/XLP）、tech_defensive（XLK/XLP）、credit（HYG/IEF）、breadth（RSP/SPY）
   - styles 键：defensive（XLP/XLU/XLV/XLRE）、cyclical（XLI/XLB/XLE/XLF）、growth（XLK/XLC/XLY），等权
   - `rotation.state ∈ {risk-on, risk-off, neutral}`：成长−防御 5日 <−0.3pp = risk-off，>0.3pp = risk-on
-- `structure.{as_of,index{spx_d1,rsp_d1,spy_d1,spread},ai_chain{basket_d1,vs_spx_d1},non_ai{basket_d1},dispersion{cs_std,z2_count,universe,note},regime{code,label,desc},watchlist[{group,group_name,ticker,name,price,d1,d5,d20,rs20,spark}]}`
-  - `regime.code ∈ {structural-deai, broad-riskoff, broad-riskon, narrow-rally}`：
-    指数跌+等权涨(>0.2pp)=结构性去AI；指数跌+等权不涨=全面避险；指数涨+等权涨=全面 risk-on；指数涨+等权落后=窄幅抱团
+- `structure.{as_of,index{spx_d1,rsp_d1,spy_d1,spread,sector_up,sector_total},ai_chain{basket_d1,vs_spx_d1},non_ai{basket_d1},dispersion{cs_std,z2_count,universe,note},breadth_note,regime{code,label,desc},watchlist[{group,group_name,ticker,name,price,d1,d5,d20,rs20,spark}]}`
+  - `regime.code ∈ {structural-deai, mixed-pullback, broad-riskoff, broad-riskon, narrow-rally}`：
+    指数跌+等权涨(>0.2pp)=结构性去AI；指数跌+等权跌但 **AI 超指数 >0.3pp 或 `sector_up≥3`**=分化回落；
+    指数跌+等权跌且逆势稀少=全面避险；指数涨+等权涨=全面 risk-on；指数涨+等权落后=窄幅抱团。
+    **RSP−SPY 只是相对结构，不等于市场广度**（见 `breadth_note`）。
   - 观察池分组：breadth（RSP/IWM/SPY）· defensive（SCHD/VTV/XLU/XLV/XLP/IXJ）· real_assets（TIP/GSG/PICK）· ai_offense（SMH/SOXX/DRAM/MTUM/SPHB/XLK）
   - **离散度 z≥2 是跟踪池口径（约 55 只），不是全市场成分股**；用于相对比较，不可等同于「155 只标普成分股 >2σ」的官方统计
 - `rates.{curve,curve_1w,curve_1m,curve_1y,spreads{ s2s10,s3m10,inverted },hist_10y,hist_2y,real10,breakeven10,term_premium10,factor_hist{nominal,real,breakeven}}`
@@ -82,6 +86,17 @@
   `scripts/apply_us_market_calls.py` 合并（第三方 AI 接手时**必须补这一步**，否则第⑧板块只有占位文案）。
   校验规则：cards 3–4 条、cls ∈ {over,watch,reduce}、每条 b ≥40 字（强制引用快照数字）、sig 双字段齐全。
   主题分配：结构 / 利率 / 流动性 各一条；e 必须写可执行的确认或证伪阈值。
+
+## 4b. 口径纪律（防误读·2026-10-25 固化）
+
+1. **日期对齐**：跨序列比较前先核对日期；`term=null` 时不得判断期限结构（10-23 曾出现 VIX 10/23 与 VIX3M 10/22 混比）。
+2. **收益率与价格反向**：收益率高=价格低，禁用「贵/便宜」；20Y>30Y 只能写「长端凸点 / 20Y−30Y 价差」，**不是倒挂**，也不能单独证明供给冲击。
+3. **利率两套分解不可相加**：A（名义=实际+盈亏平衡，恒等式）与 B（ACM：预期短端路径+期限溢价）分开陈述。
+4. **比值只谈变化**：SPHB/SPLV、XLY/XLP 等比值绝对水平无统一经济含义，禁写「比值>1=进攻」。
+5. **广度需成分股数据**：RSP−SPY 为相对结构线索；上涨家数、50/200 日均线上方占比、新高新低未接入，不得称「市场广度」。
+6. **「全面避险」判定门槛**：指数跌 + RSP 跌 + AI 链跌 + `sector_up≤2` 同时成立；否则用「结构性去AI / 分化回落」。
+7. **流动性为代理**：净流动性≠银行准备金≠股市资金流；引用须带 WALCL/TGA/RRP 各自日期。
+8. **研判分时间维度**：每条标注 h（1D/5D/20D），单日反向不推翻 20–60 日判断。
 
 ## 5. 已知工程坑
 
