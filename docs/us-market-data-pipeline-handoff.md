@@ -178,6 +178,18 @@
 `generated_by="rules-v1"`，前端会标注「规则模板自动生成」。LLM 版通过 `apply_us_market_calls.py` 覆盖后该标注自动消失。
 规则版只陈述快照数字与阈值，不给出观点性结论——这是刻意的边界。
 
+**决策（2026-10-25）**：继续用 WorkBuddy 本地自动化；GitHub Actions 仅作备选，暂不启用。
+
+**本地运行清单（运维必查）**：
+1. 客户端常驻：关闭窗口会最小化到托盘（不动进程）；**托盘退出 / 任务管理器结束 → 当日不执行**。
+2. 开机自启：当前 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` **无** WorkBuddy 条目，
+   添加命令（用户级、可回滚）：`reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v WorkBuddy /t REG_SZ /d "D:\Workbuddy\WorkBuddy.exe" /f`；
+   删除：`reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v WorkBuddy /f`。
+3. 电源计划：接通电源时设为**从不睡眠**（睡眠期间不触发；唤醒后不补跑）。
+4. 漏跑处理：产品不补跑。次日 07:00 会自动抓**最新交易日**，但被跳过的那一天不会自动补出快照；
+   如需补当日，只能在当天收盘后手动 `--force` 重建（会覆盖当天快照，注意勿在美股盘中执行）。
+5. 判断是否漏跑：看 `data/dashboard-meta.json` 的 `dates[0]` 是否等于最近一个美股交易日。
+
 ## 6. 手工发布等价命令
 
 ```bash
