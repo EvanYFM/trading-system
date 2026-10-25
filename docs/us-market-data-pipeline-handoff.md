@@ -159,6 +159,25 @@
 10. **跨资产口径**：铜金比统一 ×1000 展示（原始比值约 0.0016，直接显示无意义）；USD/JPY 用 `JPY=X`（日元/美元，即 USDJPY）。
 11. **git 发布**：快照提交**不要用 `data:` 前缀**——guard-data-publish 白名单只放行 `data/**`（仓库根 data 目录），`us-market/data/**` 不在其内会被拒（同 a-share 先例：其提交用 `a-share(每日快照):` 前缀，守门跳过非 data: 提交）。正确姿势：提交信息 `us-market: publish YYYYMMDD ...`，且只 add `us-market/data/**`；子站前端/主站改动走独立 `feat:` 提交；push 前必 `git pull --rebase origin main`。
 
+## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
+
+**平台事实**（来源：WorkBuddy 文档「定时任务」「企业智能体」）：
+- 定时任务分 **本地 / 项目 / 云端** 三种来源；**本地任务在本机客户端执行，关闭电脑或退出客户端会中断/错过**；失败记录会标注「电脑离线导致错过执行时间」。
+- **云端定时任务在云端沙箱执行，电脑关机也在跑**，但**无法访问本机文件**，提示词不能引用本地路径。
+- 个人版不对外提供模型 API Key；只有**企业智能体（CloudAgent）**通过企业后台「接入 → 开发集成-API 集成」提供**企业 API Key**（ACP/SSE），需企业坐席。
+
+**三条路线**：
+
+| 路线 | 是否需要模型 Key | 离线可跑 | 代价 |
+|------|------------------|----------|------|
+| A. GitHub Actions 只跑管线（推荐） | ❌ 不需要 | ✅ | 研判为规则版；观点性判断需在线时覆盖 |
+| B. Actions 调第三方模型（DeepSeek/OpenAI） | ✅ 需自备 Key（存 GH Secrets） | ✅ | 按 token 计费；研判质量接近 LLM 版 |
+| C. 迁入企业智能体 + 企业 API Key | ✅ 企业坐席 | ✅ | 需企业账号；仍要解决 git clone/push 凭据 |
+
+**已实现的兜底**：`fetch_us_market_daily.py --calls-mode fallback`（默认）在 `calls` 为空时用**规则模板**生成 3 条研判 + 1 条总结，
+`generated_by="rules-v1"`，前端会标注「规则模板自动生成」。LLM 版通过 `apply_us_market_calls.py` 覆盖后该标注自动消失。
+规则版只陈述快照数字与阈值，不给出观点性结论——这是刻意的边界。
+
 ## 6. 手工发布等价命令
 
 ```bash

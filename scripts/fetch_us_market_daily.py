@@ -574,6 +574,61 @@ def fetch_earnings_events(days: int = 10, watch: set[str] | None = None) -> list
             print(f"  [warn] earnings {d}: {e}", flush=True)
     return out
 
+def rules_calls(snap: dict) -> dict:
+    """规则版研判兜底：不依赖任何模型，仅用快照数字拼装，供 Actions 无人值守时使用。
+    自动化 agent 之后会用 LLM 版覆盖（apply_us_market_calls.py），前端按 generated_by 标注。"""
+    S = snap.get("structure") or {}
+    B = snap.get("breadth") or {}
+    L = snap.get("liquidity") or {}
+    R = snap.get("rates") or {}
+    ix = S.get("index") or {}
+    ai = S.get("ai_chain") or {}
+    rg = S.get("regime") or {}
+    v = L.get("vol") or {}
+    bal = L.get("balances") or {}
+    cr = L.get("credit") or {}
+    curve = dict(zip((R.get("curve") or {}).get("tenors", []), (R.get("curve") or {}).get("values", [])))
+    y10 = curve.get("10 Yr"); y2 = curve.get("2 Yr")
+    sp = (R.get("spreads") or {})
+
+    def p(x, n=2):
+        if x is None:
+            return "—"
+        s = f"{x:.{n}f}"
+        return s.replace("-", "−")
+
+    adv = B.get("adv"); dec = B.get("dec")
+    cards = [
+        {"tag": "结构", "cls": "watch", "h": "1D / 5D",
+         "t": f"{rg.get('label') or '结构待判'}：指数 {p(ix.get('spx_d1'))}%、等权 {p(ix.get('rsp_d1'))}%",
+         "b": (f"标普 {p(ix.get('spx_d1'))}%、等权 RSP {p(ix.get('rsp_d1'))}%（差 {p(ix.get('spread'))}pp）；"
+               f"AI 链等权 {p(ai.get('basket_d1'))}%（超指数 {p(ai.get('vs_spx_d1'))}pp），"
+               f"11 个板块中 {ix.get('sector_up', '—')} 个上涨。广度（{B.get('universe_label') or '成分股口径'}）："
+               f"上涨 {adv if adv is not None else '—'} / 下跌 {dec if dec is not None else '—'}，"
+               f"200 日均线上方 {p(B.get('pct_above_200'), 1)}%。"),
+         "e": "确认扩散：等权转跌且上涨板块 ≤2、200 日均线上方跌破 50%；修复：等权重新跑赢且 AI 链转正。"},
+        {"tag": "利率", "cls": "watch", "h": "5D",
+         "t": f"10Y {p(y10)}%，2s10s {p(sp.get('s2s10'))}pp、3M10Y {p(sp.get('s3m10'))}pp",
+         "b": (f"2Y {p(y2)}%、10Y {p(y10)}%；实际利率 {p(R.get('real10'))}%、盈亏平衡 {p(R.get('breakeven10'))}%（视角 A 恒等式）。"
+               f"ACM 期限溢价 {p((R.get('term_premium10') or {}).get('value'))}%，属视角 B 的模型分解，与前两项不可相加。"),
+         "e": "升级信号：10Y 上破前高且盈亏平衡同步上行；缓解：实际利率回落而盈亏平衡稳定。"},
+        {"tag": "流动性", "cls": "watch", "h": "5D / 20D",
+         "t": f"SOFR−IORB {p(L.get('funding', {}).get('sofr_iorb_bp'), 1)}bp，净流动性 {p((bal.get('net_liquidity_bn') or 0) / 1000)} 万亿",
+         "b": (f"SOFR {p(L.get('funding', {}).get('sofr', {}).get('value'))}%、IORB {p(L.get('funding', {}).get('iorb', {}).get('value'))}%；"
+               f"净流动性 {p((bal.get('net_liquidity_bn') or 0) / 1000)} 万亿（WALCL {(bal.get('dates') or {}).get('walcl') or '—'}、"
+               f"TGA {(bal.get('dates') or {}).get('tga') or '—'}、RRP {(bal.get('dates') or {}).get('rrp') or '—'}，代理指标）。"
+               f"HY OAS {p(cr.get('hy_oas'))}%、20 日 {p(cr.get('hy_oas_chg20'), 1)}bp；"
+               f"VIX {p(v.get('vix'))} / VIX3M {p(v.get('vix3m'))}（{p(v.get('term'))}）。"),
+         "e": "实质收紧：SOFR−IORB 转正超 +5bp 且 HY OAS 升破 3.6%；否则维持「价格不紧、缓冲变薄」。"},
+    ]
+    return {"generated_by": "rules-v1",
+            "cards": cards,
+            "sig": {"t": f"{rg.get('label') or '结构性判断'}（规则版）",
+                    "b": (f"以上由规则模板从快照数字生成，未经模型判读；"
+                          f"广度口径 {B.get('universe_label') or '—'}，"
+                          f"上涨占比 {p(B.get('adv_ratio'), 1)}%、200 日均线上方 {p(B.get('pct_above_200'), 1)}%。"
+                          "如需观点性研判，请在 WorkBuddy 在线时运行 apply_us_market_calls.py 覆盖。")}}
+
 def fetch_cboe_history(name: str) -> list[tuple[str, float]]:
     """CBOE 指数全史 CSV（SKEW / VVIX）。DATE 为 MM/DD/YYYY。"""
     try:
@@ -781,6 +836,8 @@ def main() -> int:
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--breadth-universe", default=BREADTH_UNIVERSE, choices=["sp100", "sp500"],
                     help="广度口径：sp100（默认，约15s）或 sp500（全成分股，约80s）")
+    ap.add_argument("--calls-mode", default="fallback", choices=["fallback", "off"],
+                    help="研判兜底：fallback=无 LLM 时写入规则版；off=留空（默认 fallback，供 Actions 无人值守）")
     ap.add_argument("--out-dir", default=str(DEPLOY_DATA))
     args = ap.parse_args()
     out_dir = Path(args.out_dir)
@@ -993,6 +1050,13 @@ def main() -> int:
         "rates": rates_block,
         "calls": None,  # 研判由后续流程补充，前端显示占位
     }
+    # 研判兜底：无人值守（如 GitHub Actions）时由规则模板生成，之后可被 LLM 版覆盖
+    if args.calls_mode == "fallback" and not snapshot.get("calls"):
+        try:
+            snapshot["calls"] = rules_calls(snapshot)
+        except Exception as e:  # noqa: BLE001
+            print(f"  [warn] rules_calls: {e}", flush=True)
+
     (snap_dir / f"{date_key}.json").write_text(
         json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
