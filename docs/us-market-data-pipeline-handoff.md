@@ -55,6 +55,11 @@
 | 尾部风险：SKEW / VVIX | CBOE 全史 CSV（`cdn.cboe.com/.../SKEW_History.csv`、`VVIX_History.csv`，307 跳转，urllib 自动跟随） | 无需 | 失败 → 「—」 |
 | 期权情绪：Put/Call | CBOE 每日统计页内嵌 JSON（SSR HTML，正则抓取 TOTAL/INDEX/EQUITY） | 无需 | 页面改版 → 返回 None → 「—」并写 notes |
 | 跨资产：铜金比 / USD/JPY | Yahoo `HG=F` ÷ `GC=F`；`JPY=X`（即 USD/JPY） | 无需 | 失败 → 「—」 |
+| 真实广度：S&P500 成分股日线 | Wikipedia `List_of_S%26P_500_companies`（wikitext，`{{NyseSymbol\\|X}}`/`{{NasdaqSymbol\\|X}}`）+ Yahoo 批量（8 并发，约 80s） | 无需 | 列表失败回退 S&P100 静态清单；个股失败剔除并记录 covered |
+| 估值：标普500 滚动 PE | multpl.com `s-p-500-pe-ratio/table/by-month`（HTML 表格） | 无需 | 失败 → 「—」 |
+| 事件：宏观/财报日历 | Nasdaq `api.nasdaq.com/api/calendar/{economicevents,earnings}`（含一致预期） | 无需 | 单日失败跳过并写 notes |
+| 事件：国债拍卖 | TreasuryDirect `TA_WS/securities/upcoming` | 无需 | 失败 → 该段为空 |
+| 事件：FOMC | federalreserve.gov `fomccalendars.htm`（解析当月年份会议区间） | 无需 | 失败 → 该段为空 |
 
 **说明**：2026-10-23 起 FRED 已恢复（10-21 实测全站维护，10-23 全面可用）。
 `GSFCI`（高盛金融条件指数）FRED 返回 400，未接入；如需金融条件代理，用 NFCI 替代（已验证可取）。
@@ -67,6 +72,14 @@
 - `market.indices[].{key,name,price,d1,d5,d20,d60,rs20,spark}`；`market.cross[]` 同构（无 rs20）
 - `sectors.grid[]`（11 只 SPDR 指标块）；`sectors.roll.{dates,rows[].cells,cum}`（5 日逐日涨跌 + **复利累计** `cum`；排序必须用 cum，日涨跌简单相加会在波动大时反转顺序，如 2026-10-23 的 XLP/XLB）
 - `ai_tech.{mag7[],stocks[](19 只带 theme 标记),themes[](等权篮子 d5/d20/up20_count)}`；themes 已按 d5 降序
+- `breadth.{date,universe,covered,adv,dec,flat,adv_ratio,pct_above_20,pct_above_50,pct_above_200,hi_52w,lo_52w,note}`
+  - 口径＝S&P500 全成分股（维基列表，约 502 只），8 并发抓 1 年日线；停牌/退市剔除并写入 `covered`
+  - **这是完整广度口径**，`structure` 里的 RSP−SPY 仅作相对结构线索，两者不可混用
+- `valuation.{pe,pe_date,pe_pct10y,earnings_yield,real10,erp_vs_real,hist[{date,pe}],note}`
+  - 滚动 PE 来自 multpl（**月度**，最新值可能带 † 估算标记）；`erp_vs_real = 100/PE − 10Y 实际利率`
+- `events.{window[2],items[{date,type,label,detail,time}],note}`；`type ∈ {fomc, auction, macro, earnings}`
+  - 宏观/财报来自 Nasdaq 日历（含**市场一致预期**），拍卖来自 TreasuryDirect（无拍卖日时退化为发行日，label 会写「发行」），FOMC 来自美联储官网
+  - 仅保留未来事件，最多 60 条
 - `liquidity.{as_of,funding{sofr{value,date,chg20_bp},effr,iorb,sofr_iorb_bp},balances{walcl,tga,rrp,reserves,net_liquidity_bn,net_liquidity_hist[],dates{},note},credit{hy_oas,hy_oas_chg20,date},vol{move,vix,vix_date,vix3m,vix3m_date,vix3m_src,term,term_note,skew,skew_date,vvix,vvix_date,put_call{total,index,equity}},cross_asset[],ratios[],styles[],rotation{...}}`
   - `vol.term` 仅在 VIX 与 VIX3M **同一交易日**时计算（优先 Yahoo 同日 ^VIX3M，回退 FRED VXVCLS 并带各自日期）；日期不一致时 `term=null` + `term_note`，**禁止据此判断期限结构**
   - `balances.dates` 记录 WALCL/TGA/RRP/准备金各自时点；`balances.note` 声明「代理指标，非银行准备金、非股市资金流」
@@ -97,6 +110,9 @@
 6. **「全面避险」判定门槛**：指数跌 + RSP 跌 + AI 链跌 + `sector_up≤2` 同时成立；否则用「结构性去AI / 分化回落」。
 7. **流动性为代理**：净流动性≠银行准备金≠股市资金流；引用须带 WALCL/TGA/RRP 各自日期。
 8. **研判分时间维度**：每条标注 h（1D/5D/20D），单日反向不推翻 20–60 日判断。
+9. **广度必须用 `breadth`**（全成分股）：RSP−SPY 只是相对结构；判断「权重拖累 vs 广泛下跌」看 `adv_ratio` 与 200 日均线上方占比。
+10. **估值只作约束**：PE 为滚动月度、`pe_pct10y` 为近 10 年分位；ERP=盈利收益率−实际利率。缺个股估值分位与盈利预测修正，不能据此断言「贵/便宜」。
+11. **事件需带日期与来源**：预期值来自 Nasdaq 汇总，写作「市场一致预期」；无实际值与 surprise 统计，不得事后诸葛式归因。
 
 ## 5. 已知工程坑
 

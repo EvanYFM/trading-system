@@ -15,11 +15,14 @@
 from __future__ import annotations
 
 import argparse
+import html as html_lib
 import io
 import json
+import re
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -312,6 +315,246 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
         "regime": regime,
         "watchlist": watch,
     }
+
+# ---------------------------------------------------------------- 广度 / 估值 / 事件
+SP100_FALLBACK = """AAPL MSFT NVDA AMZN GOOGL META TSLA AVGO BRK-B LLY JPM V UNH XOM WMT MA
+JNJ PG HD COST ORCL ABBV BAC KO NFLX AMD CRM CVX MRK ADBE PEP TMO LIN CSCO ACN MCD ABT
+WFC DHR DIS AMGN INTU CAT VZ QCOM IBM TXN PM NEE RTX HON UPS LOW SPGI GS BLK AXP AMAT
+BA SBUX DE GILD MDT LMT SYK ISRG TJX ADI VRTX PLD C BK NOW GE MU PLTR ANET PANW KLAC
+SNPS CDNS MRVL CRWD ADSK FTNT NXPI ASML TSM ARM SMH XLE""".split()
+
+def fetch_sp500_symbols() -> list[str]:
+    """S&P 500 成分股（维基 wikitext）；失败回退 S&P100 静态清单。"""
+    try:
+        url = ("https://en.wikipedia.org/w/api.php?action=parse&page=List_of_S%26P_500_companies"
+               "&prop=wikitext&format=json&formatversion=2")
+        wt = json.loads(http_get(url))["parse"]["wikitext"]
+        syms = re.findall(r"\{\{(?:NyseSymbol|NasdaqSymbol)\|([A-Z.\-]+)\}\}", wt)
+        syms = [s.replace(".", "-") for s in syms]
+        if len(syms) >= 450:
+            return sorted(set(syms))
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] S&P500 列表: {e}", flush=True)
+    return sorted(set(SP100_FALLBACK))
+
+def yahoo_batch(symbols: list[str], workers: int = 8) -> dict[str, list[tuple[str, float]]]:
+    """并发抓 1 年日线，单 symbol 失败隔离。"""
+    import urllib.parse as up
+    UA_H = UA
+
+    def one(sym: str):
+        for attempt in range(2):
+            try:
+                url = (f"https://query1.finance.yahoo.com/v8/finance/chart/{up.quote(sym)}"
+                       "?range=1y&interval=1d&includePrePost=false")
+                d = json.loads(http_get(url))
+                res = d["chart"]["result"][0]
+                ts, closes = res["timestamp"], res["indicators"]["quote"][0]["close"]
+                out = {}
+                for t, c in zip(ts, closes):
+                    if c is None:
+                        continue
+                    dstr = datetime.fromtimestamp(t, tz=timezone.utc).astimezone(
+                        timezone(timedelta(hours=-4))).strftime("%Y-%m-%d")
+                    out[dstr] = float(c)
+                return sym, sorted(out.items())
+            except Exception:  # noqa: BLE001
+                if attempt:
+                    return sym, []
+                time.sleep(0.4)
+        return sym, []
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        return dict(ex.map(one, symbols))
+
+def build_breadth(symbols: list[str], series: dict[str, list[tuple[str, float]]],
+                  spx: list[tuple[str, float]]) -> dict:
+    """真实广度：全成分股口径的涨跌家数与均线/新高新低。"""
+    if not spx:
+        return {"error": "no spx"}
+    ref_date = spx[-1][0]
+    adv = dec = flat = 0
+    a20 = a50 = a200 = n20 = n50 = n200 = 0
+    hi52 = lo52 = 0
+    used = 0
+    for sym in symbols:
+        ser = series.get(sym) or []
+        closes = [c for d, c in ser if d <= ref_date]
+        if len(closes) < 2:
+            continue
+        used += 1
+        last, prev = closes[-1], closes[-2]
+        if last > prev:
+            adv += 1
+        elif last < prev:
+            dec += 1
+        else:
+            flat += 1
+        for n, name in ((20, "20"), (50, "50"), (200, "200")):
+            if len(closes) >= n:
+                ma = sum(closes[-n:]) / n
+                if name == "20":
+                    n20 += 1; a20 += 1 if last > ma else 0
+                elif name == "50":
+                    n50 += 1; a50 += 1 if last > ma else 0
+                else:
+                    n200 += 1; a200 += 1 if last > ma else 0
+        window = closes[-252:]
+        if len(window) >= 200:
+            if last >= max(window):
+                hi52 += 1
+            if last <= min(window):
+                lo52 += 1
+    pct = lambda a, n: round(a / n * 100, 1) if n else None
+    return {
+        "date": ref_date, "universe": len(symbols), "covered": used,
+        "adv": adv, "dec": dec, "flat": flat,
+        "adv_ratio": pct(adv, used),
+        "pct_above_20": pct(a20, n20), "pct_above_50": pct(a50, n50), "pct_above_200": pct(a200, n200),
+        "hi_52w": hi52, "lo_52w": lo52,
+        "note": f"口径：S&P500 成分股 {used}/{len(symbols)} 只（近1年日线）；停牌/退市/取数失败自动剔除",
+    }
+
+def build_valuation(real10: float | None) -> dict | None:
+    """估值：标普500 滚动 PE（multpl 月度）+ 10年分位 + 盈利收益率/实际利率差。"""
+    try:
+        html = http_get("https://www.multpl.com/s-p-500-pe-ratio/table/by-month").decode("utf-8", "replace")
+        rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S)
+        pts = []
+        for r in rows:
+            cells = re.findall(r"<td[^>]*>(.*?)</td>", r, re.S)
+            if len(cells) < 2:
+                continue
+            date_txt = html_lib.unescape(re.sub(r"<[^>]+>", "", cells[0])).strip()
+            val_txt = html_lib.unescape(re.sub(r"<[^>]+>", "", cells[1])).strip()
+            m = re.match(r"([A-Za-z]{3}) (\d{1,2}), (\d{4})", date_txt)
+            nums = re.findall(r"\d+(?:\.\d+)?", val_txt)
+            if not (m and nums):
+                continue
+            dt = datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%b %d %Y")
+            # 值单元格含 &#x2002; 等实体，取最后一个数字才是 PE
+            pts.append((dt.strftime("%Y-%m-%d"), float(nums[-1])))
+        if not pts:
+            return None
+        pts.sort()
+        pe = pts[-1][1]
+        hist = [v for _, v in pts[-120:]]
+        pctl = round(sum(1 for x in hist if x <= pe) / len(hist) * 100, 0)
+        ey = round(100 / pe, 2)
+        erp = round(ey - real10, 2) if real10 is not None else None
+        return {"pe": round(pe, 2), "pe_date": pts[-1][0], "pe_pct10y": pctl,
+                "earnings_yield": ey, "real10": real10, "erp_vs_real": erp,
+                "hist": [{"date": d, "pe": round(v, 2)} for d, v in pts[-120:]],
+                "note": "标普500 滚动 PE（multpl 月度，含 † 标注为估算值）；ERP = 盈利收益率 − 10Y 实际利率"}
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] valuation: {e}", flush=True)
+        return None
+
+# 只保留对定价有直接影响的一类数据，过滤地区联储调查/资产负债表等噪声
+MACRO_KEYWORDS = ("CPI", "Core PCE", "PCE Price", "Nonfarm", "Unemployment Rate", "GDP",
+                  "Retail Sales", "ISM Manufacturing", "ISM Services", "Consumer Confidence",
+                  "PPI", "Jobless Claims", "Durable Goods", "ADP Employment",
+                  "Housing Starts", "FOMC", "Fed Interest Rate Decision", "Fed Chair")
+
+def fetch_macro_events(days: int = 7) -> list[dict]:
+    out = []
+    base = datetime.now(CN_TZ)
+    for i in range(days):
+        d = (base + timedelta(days=i)).strftime("%Y-%m-%d")
+        try:
+            data = json.loads(http_get(f"https://api.nasdaq.com/api/calendar/economicevents?date={d}"))
+            rows = ((data.get("data") or {}).get("events")
+                    or (data.get("data") or {}).get("rows") or [])
+            for r in rows:
+                if (r.get("country") or "") != "United States":
+                    continue
+                name = (r.get("eventName") or "").strip()
+                if not any(k.lower() in name.lower() for k in MACRO_KEYWORDS):
+                    continue
+                if any(k in name for k in ("Balance Sheet", "FOMC Statement",
+                                           "FOMC Press Conference", "Fed Interest Rate Decision")):
+                    continue  # FOMC 已有独立行，避免重复
+                if any(x["date"] == d and x["label"] == name for x in out):
+                    continue
+                out.append({"date": d, "type": "macro", "label": name,
+                            "detail": f"预期 {r.get('consensus') or '—'} · 前值 {r.get('previous') or '—'}",
+                            "time": r.get("gmt")})
+        except Exception as e:  # noqa: BLE001
+            print(f"  [warn] macro {d}: {e}", flush=True)
+    return out
+
+def fetch_treasury_auctions(days: int = 14) -> list[dict]:
+    out = []
+    try:
+        data = json.loads(http_get(
+            f"https://www.treasurydirect.gov/TA_WS/securities/upcoming?format=json&days={days}"))
+        seen = set()
+        for r in data:
+            st = r.get("securityType") or ""
+            if st not in ("Note", "Bond", "TIPS"):
+                continue
+            auction = (r.get("auctionDate") or "")[:10]
+            issue = (r.get("issueDate") or "")[:10]
+            when = auction or issue
+            label = f"{st} {r.get('securityTerm') or ''} " + ("拍卖" if auction else "发行")
+            key = (label, when)
+            if key in seen:
+                continue
+            seen.add(key)
+            amt = r.get("offeringAmount")
+            out.append({"date": when, "type": "auction", "label": label,
+                        "detail": (f"发行 {round(float(amt)/1e9, 1)}B · " if amt else "") +
+                                  (f"结算 {issue}" if auction else f"拍卖日未公布 · 结算 {issue}"),
+                        "time": None})
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] auctions: {e}", flush=True)
+    return out
+
+def fetch_fomc_dates() -> list[dict]:
+    """美联储 FOMC 日历（抓取当年会议区间）。"""
+    out = []
+    try:
+        html = http_get("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm").decode("utf-8", "replace")
+        year = datetime.now(CN_TZ).year
+        blocks = re.split(r"(\d{4}) FOMC Meetings", html)
+        for i in range(1, len(blocks) - 1, 2):
+            y = int(blocks[i]); block = blocks[i + 1]
+            if y != year:
+                continue
+            for mm in re.finditer(
+                    r'fomc-meeting__month[^>]*><strong>(\w+)</strong></div>.*?'
+                    r'fomc-meeting__date[^>]*>(\d{1,2})(?:-(\d{1,2}))?', block, re.S):
+                mon, d1, d2 = mm.group(1), mm.group(2), mm.group(3)
+                day = int(d2 or d1)
+                try:
+                    dt = datetime.strptime(f"{mon} {day} {y}", "%B %d %Y")
+                except ValueError:
+                    continue
+                out.append({"date": dt.strftime("%Y-%m-%d"), "type": "fomc",
+                            "label": "FOMC 利率决议", "detail": f"会议 {mon} {d1}{'-' + d2 if d2 else ''}", "time": "14:00 ET"})
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] fomc: {e}", flush=True)
+    return out
+
+def fetch_earnings_events(days: int = 10, watch: set[str] | None = None) -> list[dict]:
+    watch = watch or set()
+    out = []
+    base = datetime.now(CN_TZ)
+    for i in range(days):
+        d = (base + timedelta(days=i)).strftime("%Y-%m-%d")
+        try:
+            data = json.loads(http_get(f"https://api.nasdaq.com/api/calendar/earnings?date={d}"))
+            rows = ((data.get("data") or {}).get("rows") or [])
+            for r in rows:
+                sym = (r.get("symbol") or "").upper()
+                if sym not in watch:
+                    continue
+                out.append({"date": d, "type": "earnings", "label": f"{sym} 财报",
+                            "detail": f"{r.get('name') or ''} · {('盘前' if 'pre' in (r.get('time') or '') else '盘后')} · EPS 预期 {r.get('epsForecast') or '—'}",
+                            "time": r.get("time")})
+        except Exception as e:  # noqa: BLE001
+            print(f"  [warn] earnings {d}: {e}", flush=True)
+    return out
 
 def fetch_cboe_history(name: str) -> list[tuple[str, float]]:
     """CBOE 指数全史 CSV（SKEW / VVIX）。DATE 为 MM/DD/YYYY。"""
@@ -680,6 +923,33 @@ def main() -> int:
         rates_block = None
         notes.append("财政部收益率曲线整体不可用，美债篇 B2/B3 显示「—」")
 
+    print("[5c/6] 真实广度 / 估值 / 事件日历…", flush=True)
+    breadth, valuation = None, None
+    try:
+        sp_symbols = fetch_sp500_symbols()
+        breadth_series = yahoo_batch(sp_symbols, workers=8)
+        breadth = build_breadth(sp_symbols, breadth_series, spx)
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"真实广度：成分股批量取数失败（{e}），显示「—」")
+    try:
+        valuation = build_valuation(rates_block.get("real10") if rates_block else None)
+        if valuation is None:
+            notes.append("估值：multpl PE 获取失败，显示「—」")
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"估值：{e}")
+    watch_syms = ({s for s, _ in MAG7}
+                  | {s for _, members in AI_THEMES.values() for s, _ in members}
+                  | {t for _, members in WATCHLIST.values() for t, _ in members})
+    events = []
+    events += fetch_macro_events(7)
+    events += fetch_treasury_auctions(14)
+    events += fetch_fomc_dates()
+    events += fetch_earnings_events(10, watch_syms)
+    today = datetime.now(CN_TZ).strftime("%Y-%m-%d")
+    events = [e for e in events if e.get("date") and e["date"] >= today]
+    events.sort(key=lambda e: (e["date"], {"fomc": 0, "auction": 1, "macro": 2, "earnings": 3}.get(e["type"], 9)))
+    events = events[:60]
+
     print("[6/6] 组装快照…", flush=True)
     snapshot = {
         "date": date_key,
@@ -692,6 +962,12 @@ def main() -> int:
         "ai_tech": {"mag7": mag7, "stocks": ai_stocks, "themes": themes},
         "liquidity": liquidity,
         "structure": structure,
+        "breadth": breadth,
+        "valuation": valuation,
+        "events": {"window": [datetime.now(CN_TZ).strftime("%Y-%m-%d"),
+                              (datetime.now(CN_TZ) + timedelta(days=14)).strftime("%Y-%m-%d")],
+                   "items": events,
+                   "note": "来源：Nasdaq 经济/财报日历（含市场一致预期）· TreasuryDirect 拍卖 · Federal Reserve FOMC"},
         "rates": rates_block,
         "calls": None,  # 研判由后续流程补充，前端显示占位
     }
