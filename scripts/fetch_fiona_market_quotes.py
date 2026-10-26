@@ -343,9 +343,13 @@ def main() -> None:
         values = oi_series.get(symbol) or []
         if len(values) >= 2:
             oi_change = round(values[-1] - values[-2], 2)
+        # 变化率分母用「前期持仓」而非当前持仓（2026-10-26 审计修正）。
+        # 用当前持仓作分母会产生超出 -100% 的数值（沪金 6968 / -9623 → -138%），
+        # 且与通常意义的「增减幅」不一致。前期持仓 = 当前持仓 − 变化量。
+        prior_interest = (open_interest - oi_change) if (open_interest is not None and oi_change is not None) else None
         oi_change_pct = (
-            round(oi_change / open_interest * 100, 2)
-            if oi_change is not None and open_interest else None
+            round(oi_change / prior_interest * 100, 2)
+            if oi_change is not None and prior_interest else None
         )
         ths_rows.append({
             "symbol": symbol, "contract": contract, "status": "OK",

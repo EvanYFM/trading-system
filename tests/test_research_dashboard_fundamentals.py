@@ -239,7 +239,9 @@ class ResearchDashboardFundamentalTests(unittest.TestCase):
         self.assertIn("function orderDecisionSignals(items)", app)
         self.assertIn("data-decision-page", app)
         self.assertIn("data-open-detail-symbol", app)
-        self.assertIn("历史资金净变动与收盘价曲线", app)
+        # 2026-10-26 审计：把「资金净变动」改为「席位合成净变化」，
+        # 避免把自建合成指标读成真实资金流入流出。
+        self.assertIn("历史席位合成净变化与收盘价曲线", app)
         self.assertIn("series.map((entry) => entry.close)", app)
         self.assertIn("最大错误与下一条规则", app)
         self.assertIn("查看当日席位证据", app)

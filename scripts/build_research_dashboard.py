@@ -183,6 +183,30 @@ def optional_number(value: object) -> float | None:
         return None
 
 
+def derive_oi_change_pct(
+    open_interest: float | None, change: float | None
+) -> float | None:
+    """持仓变化率 = 变化量 ÷ 前期持仓。
+
+    前期持仓由「当前持仓 − 变化量」反推。缺失或前期持仓为 0 时返回 None，
+    不用当前持仓兜底——那会把 −58% 算成 −138%（2026-10-26 审计案例）。
+
+    另设可靠性护栏：|变化率| > 100% 时返回 None。实测中这类极端值集中在换月日
+    （如 2026-09-28 沪金 +338%：持仓 226497、变化 +174843、推算前期仅 51654），
+    根因是上游 open_interest_change 由主力日线序列相邻两日相减得到，跨合约换月
+    时把新旧合约的持仓差混成了「变化」。这类值不可解释为趋势，宁可留空。
+    """
+    if open_interest is None or change is None:
+        return None
+    prior = open_interest - change
+    if not prior or prior <= 0:
+        return None
+    pct = change / prior * 100
+    if abs(pct) > 100:
+        return None
+    return round(pct, 2)
+
+
 def flag(value: object) -> bool:
     return str(value).strip().lower() in {"true", "1", "yes"}
 
@@ -255,7 +279,14 @@ def ths_market_index(rows: list[dict[str, str]], report_date: str) -> dict[tuple
                 "capitalFlow": optional_number(row.get("capital_flow")),
                 "openInterest": optional_number(row.get("open_interest")),
                 "openInterestChange": optional_number(row.get("open_interest_change")),
-                "openInterestChangePct": optional_number(row.get("open_interest_change_pct")),
+                # 变化率一律由持仓与变化量重算，不信任上游列（2026-10-26 审计修正）：
+                # 旧口径以「当前持仓」为分母，沪金 6968/−9623 会算出 −138%，
+                # 与通常意义的增减幅（÷前期持仓 = −58%）不符。
+                # 重建任意历史日期也能得到一致口径。
+                "openInterestChangePct": derive_oi_change_pct(
+                    optional_number(row.get("open_interest")),
+                    optional_number(row.get("open_interest_change")),
+                ),
                 "return10d": optional_number(row.get("return_10d")),
                 "return20d": optional_number(row.get("return_20d")),
                 "return30d": optional_number(row.get("return_30d")),

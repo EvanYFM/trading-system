@@ -270,8 +270,16 @@ def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], op
         stock_parts, flow_parts = components[symbol]
         stock_amount = stock_amounts[symbol]
         flow_amount = flow_amounts[symbol]
-        seat = signed_rank(stock_amount, list(stock_amounts.values()))
-        if (item.get("resonance") or {}).get("triple"):
+        # 席位因子：无席位数据时置 None，不能按 0 参与打分（2026-10-26 审计修正）。
+        # signed_rank 在 value=0 时返回 0.0，SC/EC 这类行情型品种会因此被当作
+        # 「席位中性」并以 68% 覆盖率参与排名，与「缺失因子不按中性计分」的承诺矛盾。
+        # 缺失应体现在 coverage 下降上，而非伪造一个中性因子。
+        has_seat = bool(
+            (item.get("brokerRanking") or {}).get("netLong")
+            or (item.get("brokerRanking") or {}).get("netShort")
+        )
+        seat = signed_rank(stock_amount, list(stock_amounts.values())) if has_seat else None
+        if seat is not None and (item.get("resonance") or {}).get("triple"):
             seat = clamp(seat + math.copysign(0.12, stock_amount))
 
         change_pct = float((item.get("quote") or {}).get("changePct") or 0)
