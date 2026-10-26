@@ -25,7 +25,7 @@
     - 设计 token 见 styles-v2.css 头部;旧版配色变量在此处做别名映射(--bull→--up 等)
     - 字体走系统栈(--serif/--sans 已含 PingFang/雅黑回退),不请求外网字体,国内首屏无阻塞
   -->
-  <link rel="stylesheet" href="./styles-v2.css?v=20261013-cta-focus2">
+  <link rel="stylesheet" href="./styles-v2.css?v=20261026-cta-split">
 </head>
 <body>
   <div id="app" class="app-shell" data-ready="false">
@@ -188,7 +188,7 @@
         </div>
         <div id="ctaSummary" class="summary-strip cta-summary"></div>
         <div class="cta-layout">
-          <div class="table-wrap"><table class="instrument-table cta-table"><thead><tr><th>排名</th><th>品种</th><th>板块</th><th>分数</th><th>覆盖</th><th>信号</th></tr></thead><tbody id="ctaRows"></tbody></table></div>
+          <div class="table-wrap"><table class="instrument-table cta-table"><thead><tr><th>排名</th><th>品种</th><th>板块</th><th>趋势</th><th>席位</th><th>一致性</th><th>分数</th><th>覆盖</th><th>信号</th></tr></thead><tbody id="ctaRows"></tbody></table></div>
           <aside class="detail-panel cta-detail" aria-live="polite"><div id="ctaDetail"></div><div id="ctaFocusTechnical"></div></aside>
         </div>
       </section>
@@ -436,6 +436,6 @@
   <script src="./journal-sync.js?v=20261014-startup" defer></script>
   <script src="./focus-technical-data.js?v=20261013-cta-focus2"></script>
   <script src="./focus-technical.js?v=20261013-cta-focus2"></script>
-  <script src="./app.js?v=20261026-audit" defer></script>
+  <script src="./app.js?v=20261026-cta-split" defer></script>
 </body>
 </html>

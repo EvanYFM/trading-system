@@ -89,7 +89,8 @@ def fundamental_source_plans() -> dict[str, dict[str, object]]:
 def fundamental_fact_index(
     rows: list[dict[str, str]], report_date: str
 ) -> dict[str, list[dict[str, object]]]:
-    allowed_dimensions = {"supply", "demand", "cost", "inventory"}
+    # international: 内外盘价差（黄金白银），由 fetch_metal_international.py 产出
+    allowed_dimensions = {"supply", "demand", "cost", "inventory", "international"}
     report_iso = f"{report_date[:4]}-{report_date[4:6]}-{report_date[6:]}"
     latest: dict[tuple[str, str, str], dict[str, object]] = {}
     for row in rows:
@@ -517,10 +518,22 @@ def build_instrument(
 
 def build_tide(instruments: list[dict[str, object]]) -> list[dict[str, object]]:
     buckets = {
-        "inflowUp": {"label": "资金流入 · 上涨", "items": []},
-        "inflowDown": {"label": "资金流入 · 下跌", "items": []},
-        "outflowUp": {"label": "资金流出 · 上涨", "items": []},
-        "outflowDown": {"label": "资金流出 · 下跌", "items": []},
+        "inflowUp": {
+            "label": "合成偏多 · 价涨", "meaning": "同向确认：价涨且席位合成偏多",
+            "items": [],
+        },
+        "inflowDown": {
+            "label": "合成偏多 · 价跌", "meaning": "背离：价跌但席位合成偏多",
+            "items": [],
+        },
+        "outflowUp": {
+            "label": "合成偏空 · 价涨", "meaning": "背离：价涨但席位合成偏空",
+            "items": [],
+        },
+        "outflowDown": {
+            "label": "合成偏空 · 价跌", "meaning": "同向确认：价跌且席位合成偏空",
+            "items": [],
+        },
     }
     for item in instruments:
         quote = item.get("quote") or {}
@@ -784,7 +797,12 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         rankings_main_contracts,
     )
     source_plans = fundamental_source_plans()
-    mysteel_facts = fundamental_fact_index(read_csv(mysteel_fact_file) if mysteel_fact_file else [], report_date)
+    fact_rows = read_csv(mysteel_fact_file) if mysteel_fact_file else []
+    # 贵金属内外盘价差（2026-10-26 审计建议，仅黄金白银）。期限结构不可得，未纳入。
+    metal_file = ROOT / "data" / f"metal_international_{report_date}.csv"
+    if metal_file.is_file():
+        fact_rows = fact_rows + read_csv(metal_file)
+    mysteel_facts = fundamental_fact_index(fact_rows, report_date)
     qhkch_overview = read_json(ROOT / "data" / f"qhkch_variety_overview_{report_date}.json")
 
     instruments = []

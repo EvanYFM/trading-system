@@ -26,17 +26,22 @@ DEPLOY_DIR ?= ../futures-workstation-deploy2
 SEAT_ROWS_SOURCE ?= fiona
 AKSEAT_OUT_DIR ?= tmp/ak
 
-.PHONY: help daily quotes seats technical context reports dashboard test artifacts \
+.PHONY: help daily quotes seats technical context metals reports dashboard test artifacts \
         daily-merge akseats merge daily-wait
 
 help:
 	@grep -E "^#   (make|已|发布|只跑)" Makefile | sed 's/^#   //'
 
-daily: quotes seats technical context reports dashboard test artifacts
+daily: quotes seats technical context metals reports dashboard test artifacts
 	@echo "== daily $(REPORT_DATE) 完成：产物在 output/research_dashboard =="
 
 quotes:
 	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/fetch_fiona_market_quotes.py
+
+# 贵金属内外盘价差（2026-10-26 审计建议，仅黄金白银）。
+# 依赖 Yahoo + 中行折算价，任一不可得时脚本内部降级为空表，不阻断日更。
+metals:
+	-REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/fetch_metal_international.py
 
 seats:
 	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/fetch_fiona_seat_rankings.py

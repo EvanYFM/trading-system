@@ -32,6 +32,32 @@ def signed_rank(value: float, peers: list[float]) -> float:
     return math.copysign(rank, value)
 
 
+DIRECTION_THRESHOLD = 0.15   # 与 signal 的 ±15 分档保持一致（因子为 −1~1 尺度）
+
+
+def direction_label(value: float | None) -> str:
+    """因子值 → 方向标签。None 表示该因子未覆盖，不能当作中性。"""
+    if value is None:
+        return "未覆盖"
+    if value >= DIRECTION_THRESHOLD:
+        return "偏多"
+    if value <= -DIRECTION_THRESHOLD:
+        return "偏空"
+    return "中性"
+
+
+def consistency_label(trend: float | None, seat: float | None) -> str:
+    """趋势与席位存量是否互相印证。
+
+    同向 = 两者指向同一侧；背离 = 明确相反；证据不全 = 任一侧未覆盖或落在中性带。
+    审计指出「沪银 −94 趋势 / +50 席位 → 总分中性」把冲突抹平了，冲突本身才是结论。
+    """
+    left, right = direction_label(trend), direction_label(seat)
+    if left in ("未覆盖", "中性") or right in ("未覆盖", "中性"):
+        return "证据不全"
+    return "同向" if left == right else "背离"
+
+
 def pct_change(values: list[float], periods: int) -> float | None:
     if len(values) <= periods or not values[-periods - 1]:
         return None
@@ -319,6 +345,14 @@ def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], op
             "volatility": round(vol * 100, 1) if vol is not None else None,
             "return20d": float(screenshot_ret20) if screenshot_ret20 is not None else round(ret20 * 100, 1) if ret20 is not None else None,
             "factors": {name: None if value is None else round(value * 100) for name, value in factors.items()},
+            # 拆解展示（2026-10-26 审计）：总分会把「趋势强空 + 席位强多」平均成中性，
+            # 掩盖真正的分歧。这里把方向、边际与一致性拆开，总分只保留排序职责。
+            "direction": {
+                "trend": direction_label(factors["trend"]),
+                "seat": direction_label(factors["seat"]),
+                "marginal": direction_label(factors["position"]),
+                "consistency": consistency_label(factors["trend"], factors["seat"]),
+            },
             "evidence": {
                 "trend": (
                     f"10日 {float(screenshot_ret10):+.1f}% / 20日 {float(screenshot_ret20):+.1f}%（同花顺截图）"

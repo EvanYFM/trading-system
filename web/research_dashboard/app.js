@@ -39,6 +39,8 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (char) => ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[char]));
 const numeric = (value) => Number(value || 0);
 const signClass = (value) => numeric(value) > 0 ? "bull-text" : numeric(value) < 0 ? "bear-text" : "neutral-text";
+/* 方向标签着色（CTA 拆解列）。未覆盖/中性一律用中性色，避免把缺失读成方向。 */
+const dirTextClass = (label) => label === "偏多" ? "bull-text" : label === "偏空" ? "bear-text" : "neutral-text";
 const dirClass = (value) => numeric(value) >= 0 ? "bullish" : "bearish";
 const formatSigned = (value, digits = 0) => `${numeric(value) > 0 ? "+" : ""}${numeric(value).toLocaleString("zh-CN", {maximumFractionDigits: digits, minimumFractionDigits: digits})}`;
 const formatAmount = (value) => `${formatSigned(numeric(value) / 1e8, 2)} 亿`;
@@ -180,7 +182,7 @@ function renderTide() {
       <span class="tide-return ${signClass(item.changePct)}">${formatSigned(item.changePct, 2)}%</span>
       <span class="tide-amount ${signClass(item.amount)}">${formatAmount(item.amount)}</span>
     </button>`).join("");
-    return `<article class="tide-block ${tone}"><header><span>${escapeHtml(bucket.label)}</span><strong>${bucket.count}</strong></header><div>${rows || `<p class="empty-side">该象限暂无品种</p>`}</div></article>`;
+    return `<article class="tide-block ${tone}"><header><span>${escapeHtml(bucket.label)}</span><strong>${bucket.count}</strong></header>${bucket.meaning ? `<p class="tide-meaning">${escapeHtml(bucket.meaning)}</p>` : ""}<div>${rows || `<p class="empty-side">该象限暂无品种</p>`}</div></article>`;
   }).join("");
 }
 
@@ -532,6 +534,7 @@ function fundamentalEvidence(item) {
     ${actualOrPending("demand", "需求", "表观消费、下游开工与终端需求尚未定位。")}
     ${actualOrPending("cost", "成本", "主流企业现金成本尚未定位稳定口径。")}
     ${actualOrPending("inventory", "库存", "社会库存与产业库存尚未定位稳定口径。")}
+    ${facts.some((fact) => fact.dimension === "international") ? actualOrPending("international", "内外盘价差", "") : ""}
     <article class="fundamental-fact chart-fact"><small>仓单</small><strong>${latestWarehouse ? technicalValue(latestWarehouse.warehouse_receipt, 0) : "暂无"}</strong><p>${latestWarehouse ? `${escapeHtml(latestWarehouse.sourceDate)} · 当日变化 ${formatSigned(latestWarehouse.change, 0)}` : "东方财富库存数据未覆盖该品种"}</p>${factLineChart(warehouse, "warehouse_receipt", `${item.variety}仓单`)}</article>
     <article class="fundamental-fact chart-fact"><small>期现基差</small><strong class="${latestBasis ? signClass(latestBasis.basis) : ""}">${latestBasis ? technicalValue(latestBasis.basis, 2) : "暂无"}</strong><p>${latestBasis ? `${escapeHtml(latestBasis.sourceDate)} · 现货价减主力期货价` : "公开期现表未覆盖该品种"}</p>${factLineChart(basis, "basis", `${item.variety}期现基差`)}</article>
   </div>`;
@@ -1152,10 +1155,10 @@ function renderCta() {
     summaryCard("中性", rows.length - bull - bear, "-15 至 +15"),
     summaryCard("偏空", bear, "分数不高于 -15", "bear-text"),
   ].join("");
-  $("#ctaRows").innerHTML = rows.map((row, index) => `<tr data-cta-symbol="${escapeHtml(row.symbol)}" class="${row.symbol === state.activeCtaSymbol ? "is-selected" : ""}"><td>${index + 1}</td><td><strong>${escapeHtml(row.variety)}</strong><small>${escapeHtml(row.symbol)}</small></td><td>${escapeHtml(row.sector)}</td><td class="cta-score ${signClass(row.score)}">${formatSigned(row.score)}</td><td>${row.coverage}%</td><td class="${signClass(row.score)}">${escapeHtml(row.signal)}</td></tr>`).join("") || `<tr><td colspan="6">没有匹配品种。</td></tr>`;
+  $("#ctaRows").innerHTML = rows.map((row, index) => `<tr data-cta-symbol="${escapeHtml(row.symbol)}" class="${row.symbol === state.activeCtaSymbol ? "is-selected" : ""}"><td>${index + 1}</td><td><strong>${escapeHtml(row.variety)}</strong><small>${escapeHtml(row.symbol)}</small></td><td>${escapeHtml(row.sector)}</td><td class="${dirTextClass(row.direction?.trend)}">${escapeHtml(row.direction?.trend || "—")}</td><td class="${dirTextClass(row.direction?.seat)}">${escapeHtml(row.direction?.seat || "—")}</td><td class="${row.direction?.consistency === "背离" ? "bear-text" : row.direction?.consistency === "同向" ? "bull-text" : "neutral-text"}">${escapeHtml(row.direction?.consistency || "—")}</td><td class="cta-score ${signClass(row.score)}">${formatSigned(row.score)}</td><td>${row.coverage}%</td><td class="${signClass(row.score)}">${escapeHtml(row.signal)}</td></tr>`).join("") || `<tr><td colspan="6">没有匹配品种。</td></tr>`;
   const selected = rows.find((row) => row.symbol === state.activeCtaSymbol) || rows[0];
   state.activeCtaSymbol = selected?.symbol || null;
-  $("#ctaDetail").innerHTML = selected ? `<div class="detail-kicker">CTA FACTOR BREAKDOWN</div><h3>${escapeHtml(selected.variety)} <small>${escapeHtml(selected.symbol)}</small></h3><div class="cta-detail-score ${signClass(selected.score)}">${formatSigned(selected.score)} <small>${escapeHtml(selected.signal)}</small></div><p>${escapeHtml(selected.sector)} · 可用因子覆盖 ${selected.coverage}% · 年化波动 ${selected.volatility ?? "—"}%</p><div class="cta-factor-list">${Object.entries(CTA_FACTOR_LABELS).map(([key, label]) => `<article><div><strong>${label}</strong><span class="${selected.factors[key] == null ? "neutral-text" : signClass(selected.factors[key])}">${selected.factors[key] == null ? "未覆盖" : formatSigned(selected.factors[key])}</span></div><p>${escapeHtml(selected.evidence[key])}</p></article>`).join("")}</div>${renderMetal4d(selected)}<div class="detail-source-notice">缺失因子不按中性计分，而是按可用权重重算。截图是二级证据；评分不是回测后的交易策略或买卖建议。</div>` : `<div class="detail-empty">该筛选条件没有 CTA 品种。</div>`;
+  $("#ctaDetail").innerHTML = selected ? `<div class="detail-kicker">CTA FACTOR BREAKDOWN</div><h3>${escapeHtml(selected.variety)} <small>${escapeHtml(selected.symbol)}</small></h3><div class="cta-detail-score ${signClass(selected.score)}">${formatSigned(selected.score)} <small>${escapeHtml(selected.signal)}</small></div><p>${escapeHtml(selected.sector)} · 可用因子覆盖 ${selected.coverage}% · 年化波动 ${selected.volatility ?? "—"}%</p><div class="cta-direction-row"><span>趋势 <b class="${dirTextClass(selected.direction?.trend)}">${escapeHtml(selected.direction?.trend || "—")}</b></span><span>席位 <b class="${dirTextClass(selected.direction?.seat)}">${escapeHtml(selected.direction?.seat || "—")}</b></span><span>边际 <b class="${dirTextClass(selected.direction?.marginal)}">${escapeHtml(selected.direction?.marginal || "—")}</b></span><span>一致性 <b class="${selected.direction?.consistency === "背离" ? "bear-text" : selected.direction?.consistency === "同向" ? "bull-text" : "neutral-text"}">${escapeHtml(selected.direction?.consistency || "—")}</b></span></div>${selected.direction?.consistency === "背离" ? `<div class="detail-source-notice bear-text">趋势与席位方向相反：总分把它们平均后可能显示为「中性」，但这本身是分歧信号，不应按平静处理。</div>` : ""}<div class="cta-factor-list">${Object.entries(CTA_FACTOR_LABELS).map(([key, label]) => `<article><div><strong>${label}</strong><span class="${selected.factors[key] == null ? "neutral-text" : signClass(selected.factors[key])}">${selected.factors[key] == null ? "未覆盖" : formatSigned(selected.factors[key])}</span></div><p>${escapeHtml(selected.evidence[key])}</p></article>`).join("")}</div>${renderMetal4d(selected)}<div class="detail-source-notice">缺失因子不按中性计分，而是按可用权重重算。截图是二级证据；评分不是回测后的交易策略或买卖建议。</div>` : `<div class="detail-empty">该筛选条件没有 CTA 品种。</div>`;
   const focusSymbol = selected?.symbol;
   const focusPanel = $("#ctaFocusTechnical");
   if (focusPanel) focusPanel.innerHTML = window.FocusTechnical?.ALLOWED_SYMBOLS?.has(focusSymbol)

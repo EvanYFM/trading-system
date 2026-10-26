@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from build_research_dashboard import derive_oi_change_pct  # noqa: E402
-from build_cta_factor_demo import build_rows  # noqa: E402
+from build_cta_factor_demo import build_rows as _build  # noqa: E402
 
 
 class OiChangePctTests(unittest.TestCase):
@@ -66,7 +66,7 @@ class CtaMissingSeatTests(unittest.TestCase):
             {"date": 20261000 + index, "instruments": items}
             for index in range(days)
         ]
-        return {row["symbol"]: row for row in build_rows(snapshots, {}, {})}
+        return {row["symbol"]: row for row in _build(snapshots, {}, {})}
 
     def test_missing_seat_factor_is_null_not_zero(self):
         rows = self._rows([make_item("CU", 70000, seat=True), make_item("SC", 500, seat=False)])
@@ -87,5 +87,82 @@ class CtaMissingSeatTests(unittest.TestCase):
             self.assertIsNotNone(rows[symbol]["factors"]["seat"])
 
 
+_item = make_item
+
+
 if __name__ == "__main__":
     unittest.main()
+
+class CtaDirectionTests(unittest.TestCase):
+    """审计第六节第 2 点：总分把「趋势强空 + 席位强多」平均成中性，掩盖冲突。"""
+
+    def test_direction_thresholds(self):
+        from build_cta_factor_demo import direction_label
+
+        self.assertEqual(direction_label(0.94), "偏多")
+        self.assertEqual(direction_label(-0.94), "偏空")
+        self.assertEqual(direction_label(0.05), "中性")
+        self.assertEqual(direction_label(0.0), "中性")
+        self.assertEqual(direction_label(None), "未覆盖")
+
+    def test_consistency_detects_conflict(self):
+        """沪银 10/23：趋势 −94 / 席位 +50 —— 必须判为背离，不能因总分中性就消失。"""
+        from build_cta_factor_demo import consistency_label
+
+        self.assertEqual(consistency_label(-0.94, 0.50), "背离")
+        self.assertEqual(consistency_label(0.60, 0.40), "同向")
+        self.assertEqual(consistency_label(-0.60, -0.40), "同向")
+
+    def test_consistency_marks_incomplete_evidence(self):
+        from build_cta_factor_demo import consistency_label
+
+        self.assertEqual(consistency_label(None, 0.5), "证据不全")
+        self.assertEqual(consistency_label(0.5, None), "证据不全")
+        self.assertEqual(consistency_label(0.02, 0.5), "证据不全")
+
+    def test_rows_expose_direction(self):
+        items = [_item("CU", 70000, True), _item("SC", 500, False)]
+        snapshots = [{"date": 20261000 + i, "instruments": items} for i in range(21)]
+        rows = {r["symbol"]: r for r in _build(snapshots, {}, {})}
+
+        for symbol in ("CU", "SC"):
+            self.assertIn("direction", rows[symbol])
+            self.assertIn("consistency", rows[symbol]["direction"])
+        self.assertEqual(rows["SC"]["direction"]["seat"], "未覆盖")
+        self.assertEqual(rows["SC"]["direction"]["consistency"], "证据不全")
+
+
+class TideQuadrantTests(unittest.TestCase):
+    """审计第三节：潮汐应表达「价格变化 × 席位方向变化」四象限。"""
+
+    def _tide(self):
+        import build_research_dashboard as build
+
+        instruments = []
+        for symbol, change, amount in (
+            ("A", 2.0, 5.0), ("B", -1.0, 3.0), ("C", 1.5, -4.0), ("D", -2.5, -6.0),
+        ):
+            instruments.append({
+                "symbol": symbol, "variety": symbol,
+                "quote": {"changePct": change},
+                "amountSignal": amount,
+                "marginalStructure": "多空同增",
+            })
+        return build.build_tide(instruments)
+
+    def test_quadrant_labels_use_seat_wording(self):
+        labels = [b["label"] for b in self._tide()]
+
+        self.assertEqual(labels, ["合成偏多 · 价涨", "合成偏多 · 价跌", "合成偏空 · 价涨", "合成偏空 · 价跌"])
+
+    def test_each_bucket_explains_confirm_or_diverge(self):
+        for bucket in self._tide():
+            self.assertIn(bucket["meaning"][:2], ("同向", "背离"))
+
+    def test_buckets_route_correctly(self):
+        buckets = {b["label"]: b for b in self._tide()}
+
+        self.assertEqual(buckets["合成偏多 · 价涨"]["count"], 1)
+        self.assertEqual(buckets["合成偏多 · 价跌"]["count"], 1)
+        self.assertEqual(buckets["合成偏空 · 价涨"]["count"], 1)
+        self.assertEqual(buckets["合成偏空 · 价跌"]["count"], 1)
