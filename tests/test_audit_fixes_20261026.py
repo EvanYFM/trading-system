@@ -166,3 +166,62 @@ class TideQuadrantTests(unittest.TestCase):
         self.assertEqual(buckets["合成偏多 · 价跌"]["count"], 1)
         self.assertEqual(buckets["合成偏空 · 价涨"]["count"], 1)
         self.assertEqual(buckets["合成偏空 · 价跌"]["count"], 1)
+
+
+class RolloverAwareReturnTests(unittest.TestCase):
+    """审计第二节第 4 点：历史收益应使用固定或明确定义的连续合约。"""
+
+    @staticmethod
+    def _series(n=40):
+        return [(f"202610{day:02d}", 100.0 + day) for day in range(1, n + 1)]
+
+    def test_same_contract_computes_returns(self):
+        from fetch_fiona_market_quotes import build_returns
+
+        series = self._series()
+        contracts = {day: "AU2612" for day, _ in series}
+        result = build_returns(series, contracts)
+
+        self.assertIsNotNone(result["return_10d"])
+        self.assertEqual(result["returns_rollover"], "")
+
+    def test_rollover_nulls_contaminated_horizon(self):
+        """起点与终点合约不同 → 该期收益置空并记录，不能把跨月价差当涨跌幅。"""
+        from fetch_fiona_market_quotes import build_returns
+
+        series = self._series()
+        contracts = {day: "AU2612" for day, _ in series}
+        # 最近 10 个交易日已是新合约 AU2701，而 10 日窗口的锚点（−11）仍是 AU2612，
+        # 该期跨越了换月 → 必须置空。
+        for day, _ in series[-10:]:
+            contracts[day] = "AU2701"
+        result = build_returns(series, contracts)
+
+        self.assertIsNone(result["return_10d"])
+        self.assertIn("10d", result["returns_rollover"])
+
+    def test_unknown_contract_does_not_assume_rollover(self):
+        """合约未知时按可比处理，而不是臆断为换月。"""
+        from fetch_fiona_market_quotes import build_returns
+
+        result = build_returns(self._series(), {})
+
+        self.assertIsNotNone(result["return_10d"])
+        self.assertEqual(result["returns_rollover"], "")
+
+    def test_missing_contract_for_anchor_is_not_assumed(self):
+        from fetch_fiona_market_quotes import build_returns
+
+        series = self._series()
+        contracts = {series[-1][0]: "AU2701"}
+        result = build_returns(series, contracts)
+
+        self.assertIsNotNone(result["return_10d"])
+
+
+class ModelVersionTests(unittest.TestCase):
+    def test_snapshot_carries_model_version(self):
+        import build_research_dashboard as build
+
+        self.assertTrue(build.MODEL_VERSION)
+        self.assertRegex(build.MODEL_VERSION, r"^\w.*\d")

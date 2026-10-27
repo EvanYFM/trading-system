@@ -72,6 +72,7 @@ THS_CSV_COLUMNS = [
     "close", "change_pct", "return_10d", "return_20d", "return_30d",
     "monthly_return", "volume", "turnover", "open_interest",
     "open_interest_change", "open_interest_change_pct", "capital_flow", "source",
+    "returns_rollover",
 ]
 
 
@@ -148,25 +149,57 @@ def workdays_back(end: str, days: int) -> str:
     return when.strftime("%Y%m%d")
 
 
-def build_returns(series: list[tuple[str, float]]) -> dict[str, float | None]:
-    """按日期升序的收盘价序列计算 10/20/30 交易日与当月涨幅。"""
-    empty = {"return_10d": None, "return_20d": None, "return_30d": None, "monthly_return": None}
+def build_returns(
+    series: list[tuple[str, float]],
+    contract_by_day: dict[str, str] | None = None,
+) -> dict[str, float | None]:
+    """按日期升序的收盘价序列计算 10/20/30 交易日与当月涨幅。
+
+    换月感知（2026-10-26 审计建议）：主力序列在换月日会把新旧两个合约的收盘价
+    拼在一起，跨月价差（基差收敛、近远月升贴水）会被当成涨跌幅。
+    若起点与终点的合约不同，该期收益置空，并把受阻周期写入 returns_rollover，
+    由前端显示「因换月不可比」——宁可缺数，不给出可被误读的趋势值。
+    """
+    empty = {
+        "return_10d": None, "return_20d": None, "return_30d": None,
+        "monthly_return": None, "returns_rollover": "",
+    }
     if not series:
         return empty
     last_day, last_close = series[-1]
+    lookup = contract_by_day or {}
+    last_contract = lookup.get(last_day)
+    rolled: list[str] = []
+
+    def same_contract(day: str) -> bool:
+        anchor = lookup.get(day)
+        if not last_contract or not anchor:
+            return True          # 合约未知时不臆断为换月
+        return anchor == last_contract
 
     def pct_over(bars: int) -> float | None:
         if len(series) <= bars or not series[-1 - bars][1]:
             return None
+        anchor_day = series[-1 - bars][0]
+        if not same_contract(anchor_day):
+            rolled.append(f"{bars}d")
+            return None
         return round((last_close / series[-1 - bars][1] - 1) * 100, 2)
 
     month_prefix = last_day[:6]
-    month_first = next((c for d, c in series if d.startswith(month_prefix)), None)
+    month_row = next(((d, c) for d, c in series if d.startswith(month_prefix)), None)
+    monthly = None
+    if month_row and month_row[1]:
+        if same_contract(month_row[0]):
+            monthly = round((last_close / month_row[1] - 1) * 100, 2)
+        else:
+            rolled.append("月度")
     return {
         "return_10d": pct_over(10),
         "return_20d": pct_over(20),
         "return_30d": pct_over(30),
-        "monthly_return": round((last_close / month_first - 1) * 100, 2) if month_first else None,
+        "monthly_return": monthly,
+        "returns_rollover": ",".join(rolled),
     }
 
 
@@ -338,7 +371,22 @@ def main() -> None:
             "status": "OK",
         })
 
-        returns = build_returns(series.get(symbol, []))
+        # 序列接口的合约列叫 dominant_id；写错列名会让换月检测静默失效（曾踩过）
+        contract_by_day = {
+            day: str(pick(row, "主力合约代码", "dominant_id", "合约代码", "contract") or "").split(".")[0].strip().upper()
+            for (sym, day), row in day_rows.items()
+            if sym == symbol
+        }
+        returns = build_returns(series.get(symbol, []), contract_by_day)
+        # 快照口径与序列口径可能不是同一合约（2026-10-23 燃油：快照 FU2612 / 序列 FU2701）。
+        # 此时 quote.close 与 return_* 来自两个合约，不能并列展示，收益置空并标注。
+        series_contract_today = contract_by_day.get(RUN_DATE, "")
+        if not series_fallback and contract and series_contract_today and contract != series_contract_today:
+            returns = {
+                "return_10d": None, "return_20d": None, "return_30d": None,
+                "monthly_return": None,
+                "returns_rollover": f"快照 {contract} 与序列 {series_contract_today} 不同合约",
+            }
         oi_change = None
         values = oi_series.get(symbol) or []
         if len(values) >= 2:
@@ -357,6 +405,7 @@ def main() -> None:
             "close": close, "change_pct": change_pct,
             "return_10d": returns["return_10d"], "return_20d": returns["return_20d"],
             "return_30d": returns["return_30d"], "monthly_return": returns["monthly_return"],
+            "returns_rollover": returns["returns_rollover"],
             "volume": volume, "turnover": turnover,
             "open_interest": open_interest,
             "open_interest_change": oi_change,

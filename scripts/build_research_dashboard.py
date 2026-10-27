@@ -175,6 +175,11 @@ def number(value: object) -> float:
         return 0.0
 
 
+# 模型版本：口径或算法变更时必须同步升级，历史快照保留当时版本，
+# 便于日后区分"市场变化"与"规则调整"（2026-10-26 审计建议）。
+MODEL_VERSION = "workstation-2026.10.26"
+
+
 def optional_number(value: object) -> float | None:
     if value in (None, "", "-", "--"):
         return None
@@ -288,6 +293,8 @@ def ths_market_index(rows: list[dict[str, str]], report_date: str) -> dict[tuple
                     optional_number(row.get("open_interest")),
                     optional_number(row.get("open_interest_change")),
                 ),
+                # 换月感知：非空表示这些周期的起点与今日不是同一合约，收益已置空
+                "returnsRollover": (row.get("returns_rollover") or "").strip(),
                 "return10d": optional_number(row.get("return_10d")),
                 "return20d": optional_number(row.get("return_20d")),
                 "return30d": optional_number(row.get("return_30d")),
@@ -942,6 +949,7 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         },
         "sectorSummary": sector_summary,
         "tripleResonance": triples,
+        "modelVersion": MODEL_VERSION,
         "tide": build_tide(instruments),
         "keyEvents": key_events,
         "brokerHighlights": build_broker_highlights(contract_rows, margin_by_symbol),
