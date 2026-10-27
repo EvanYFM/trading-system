@@ -312,7 +312,7 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
         "non_ai": {"basket_d1": non_ai_d1},
         "dispersion": {"cs_std": cs_std, "z2_count": z2, "universe": len(universe),
                        "note": f"z≥2 与横截面标准差基于跟踪池 {len(universe)} 只，非全市场成分股"},
-        "breadth_note": "RSP−SPY 为相对结构线索；完整广度需上涨家数、50/200 日均线上方占比与新高新低（成分股数据，未接入）",
+        "breadth_note": "RSP−SPY 仅为相对结构线索；个股广度见 breadth 段（涨跌家数、20/50/200 日均线上方占比、52 周新高新低），口径以其中 universe_label 为准",
         "regime": regime,
         "watchlist": watch,
     }
