@@ -158,6 +158,12 @@
    正则匹配窗口 60 字符。页面改版即失配——失败返回 None，前端显示「—」，**不要为此改口径或编造数值**。
 10. **跨资产口径**：铜金比统一 ×1000 展示（原始比值约 0.0016，直接显示无意义）；USD/JPY 用 `JPY=X`（日元/美元，即 USDJPY）。
 11. **git 发布**：快照提交**不要用 `data:` 前缀**——guard-data-publish 白名单只放行 `data/**`（仓库根 data 目录），`us-market/data/**` 不在其内会被拒（同 a-share 先例：其提交用 `a-share(每日快照):` 前缀，守门跳过非 data: 提交）。正确姿势：提交信息 `us-market: publish YYYYMMDD ...`，且只 add `us-market/data/**`；子站前端/主站改动走独立 `feat:` 提交；push 前必 `git pull --rebase origin main`。
+12. **线上校验禁用 `/tmp` 中转**（2026-10-30 第三次踩到，已固化）：Git Bash 的 `/tmp` 与 Windows 原生 Python 解析的 `C:\tmp` 不是同一位置。
+    `curl -o /tmp/x.json` 后用 python 读 `/tmp/x.json`，读到的可能是**本机历史遗留的旧文件**——2026-10-30 因此一度误判「CDN 缓存了 6 周前的 meta」（实际 `Last-Modified` 为当日、`Age` 10，响应正常）。
+    正确姿势：`curl -o tmp_live_snap.json`（**仓内相对路径**）→ 解析比对 → `rm -f`，或直接把 curl 输出管道进 python stdin。
+    若怀疑 CDN 陈旧，先看响应头 `Last-Modified / Age / x-proxy-cache`，不要凭 body 下结论。
+13. **采集耗时可能显著拉长**：常态约 2.5 分钟；2026-10-30 实测 5m51s，慢在第 5c 步（广度/估值/事件日历），
+    属外部站点响应慢而非挂死，日志停在该行时不要提前判失败或重启（重启会重复下载 ACM 10MB）。
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
 
