@@ -43,6 +43,12 @@ class RegimeTests(unittest.TestCase):
         self.assertEqual(self.judge(-1.0, None, 0.30, 0.0, 2), "mixed-pullback")
         self.assertEqual(us.classify_regime(None, -1.0, 0.0, 0.0, 2)["code"], "unknown")
 
+    def test_risk_on_requires_equal_weight_actually_up(self):
+        # 2026-11-02 二次修正：broad-riskon 的 desc 是「指数与宽度同涨」，
+        # 等权下跌时不得据此断言上涨扩散（旧实现只看 spread>0.2 会误判）
+        self.assertEqual(self.judge(0.02, -0.05, 0.25, 0.0, 5), "narrow-rally")
+        self.assertEqual(self.judge(0.30, 0.01, 0.21, 0.0, 6), "broad-riskon")
+
 
 class BreadthUniverseTests(unittest.TestCase):
     def test_default_universe_is_full_index(self):

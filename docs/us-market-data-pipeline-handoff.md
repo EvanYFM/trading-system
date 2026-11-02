@@ -98,6 +98,8 @@
   - `regime.code ∈ {structural-deai, mixed-pullback, broad-riskoff, broad-riskon, narrow-rally}`：
     指数跌+等权涨(>0.2pp)=结构性去AI；指数跌+等权跌但 **AI 超指数 >0.3pp 或 `sector_up≥3`**=分化回落；
     指数跌+等权跌且逆势稀少=全面避险；指数涨+等权涨=全面 risk-on；指数涨+等权落后=窄幅抱团。
+    上行与下行同一纪律：**`structural-deai` 与 `broad-riskon` 都要求等权实际上涨**（2026-11-02 两次收紧），
+    只看 `spread>0.2` 会把「等权相对抗跌」误判成「等权上涨」；等权下跌时一律按分化回落／全面避险／窄幅抱团分流。
     **RSP−SPY 只是相对结构，不等于市场广度**（见 `breadth_note`）。
   - 观察池分组：breadth（RSP/IWM/SPY）· defensive（SCHD/VTV/XLU/XLV/XLP/IXJ）· real_assets（TIP/GSG/PICK）· ai_offense（SMH/SOXX/DRAM/MTUM/SPHB/XLK）
   - **离散度 z≥2 是跟踪池口径（约 55 只），不是全市场成分股**；用于相对比较，不可等同于「155 只标普成分股 >2σ」的官方统计

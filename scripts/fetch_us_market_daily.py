@@ -248,6 +248,12 @@ def classify_regime(spx_d1: float | None, rsp_d1: float | None, spread: float | 
     RSP −0.79%（下跌）、全成分股仅 45.3% 上涨，却被判为「结构性去AI」。
     现按文档 §4b 规则 6 收紧：该标签要求等权**实际上涨**；等权下跌时改判
     分化回落（有 AI 链或 ≥3 板块逆势）或全面避险（逆势稀少）。
+
+    同一逻辑对称应用于上行分支：broad-riskon（desc「指数与宽度同涨」）要求
+    `spread > 0.2` **且** 等权实际上涨；等权下跌时落 narrow-rally。
+    `spread` 仅在 rsp_d1 与 spy_d1 均非空时才计算（见 build_structure），
+    故 `(rsp_d1 or 0) > 0` 不会把「缺数据」误当「下跌」——缺数据时 spread 为 None，
+    已在函数入口返回 unknown。
     """
     if spx_d1 is None or spread is None:
         return {"code": "unknown", "label": "数据不足", "desc": ""}
@@ -260,7 +266,11 @@ def classify_regime(spx_d1: float | None, rsp_d1: float | None, spread: float | 
             code = "mixed-pullback"
         else:
             code = "broad-riskoff"
-    elif spread > 0.2:
+    elif spread > 0.2 and (rsp_d1 or 0) > 0:
+        # 对称收紧（2026-11-02 二次修正）：broad-riskon 的 desc 是「指数与宽度同涨」，
+        # 与 structural-deai 一样必须要求等权**实际上涨**。原实现只看 spread>0.2，
+        # 理论上 SPX +0.02 / SPY −0.30 / RSP −0.05 会被判成「等权也涨」（等权其实在跌）。
+        # 该情形落 narrow-rally：指数涨而等权跌，本属权重拉动。
         code = "broad-riskon"
     else:
         code = "narrow-rally"
