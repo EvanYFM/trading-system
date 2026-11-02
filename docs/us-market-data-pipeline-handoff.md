@@ -57,6 +57,9 @@
 | 跨资产：铜金比 / USD/JPY | Yahoo `HG=F` ÷ `GC=F`；`JPY=X`（即 USD/JPY） | 无需 | 失败 → 「—」 |
 | 真实广度：S&P500 成分股日线 | Wikipedia `List_of_S%26P_500_companies`（wikitext，`{{NyseSymbol\\|X}}`/`{{NasdaqSymbol\\|X}}`）+ Yahoo 批量（8 并发，约 80s） | 无需 | 列表失败回退 S&P100 静态清单；个股失败剔除并记录 covered |
 | 估值：标普500 滚动 PE | multpl.com `s-p-500-pe-ratio/table/by-month`（HTML 表格） | 无需 | 失败 → 「—」 |
+| 通胀预期 / 实际利率 | FRED `T10YIE` / `DFII10` / `DGS10`（日频，取 1500 条≈5.8 年） | FRED key | 失败 → 该图空白 |
+| CPI 同比 | FRED `CPIAUCSL`（月度，40 期算同比） | FRED key | 同上 |
+| 油/金/标普 5 年 | Yahoo `CL=F` `GC=F` `^GSPC`（range=5y） | 无需 | 同上 |
 | 事件：宏观/财报日历 | Nasdaq `api.nasdaq.com/api/calendar/{economicevents,earnings}`（含一致预期） | 无需 | 单日失败跳过并写 notes |
 | 事件：国债拍卖 | TreasuryDirect `TA_WS/securities/upcoming` | 无需 | 失败 → 该段为空 |
 | 事件：FOMC | federalreserve.gov `fomccalendars.htm`（解析当月年份会议区间） | 无需 | 失败 → 该段为空 |
@@ -75,6 +78,10 @@
 - `breadth.{date,universe,covered,adv,dec,flat,adv_ratio,pct_above_20,pct_above_50,pct_above_200,hi_52w,lo_52w,note}`
   - 口径＝S&P500 全成分股（维基列表，约 502 只），8 并发抓 1 年日线；停牌/退市剔除并写入 `covered`
   - **这是完整广度口径**，`structure` 里的 RSP−SPY 仅作相对结构线索，两者不可混用
+- `inflation.{as_of,latest{be10,real10,nom10,wti,gold,gold_oil,cpi_yoy,cpi_month},series{be10,real10,nom10,wti,gold,gold_oil,spx_idx,gold_oil_idx,cpi_yoy},note,source}`
+  - 日频 FRED 序列按**周频抽样**（每周最后观测，最多 300 点）；`cpi_yoy` 为月度同比（最多 27 个月）
+  - `gold_oil_idx` / `spx_idx` 以序列首点=100 归一，仅用于相对表现，不可跨图比较绝对水平
+  - **盈亏平衡 = 名义 − 实际，含通胀风险溢价与流动性因素**，不等于纯通胀预期；CPI 为月度、有发布滞后
 - `valuation.{pe,pe_date,pe_pct10y,earnings_yield,real10,erp_vs_real,hist[{date,pe}],note}`
   - 滚动 PE 来自 multpl（**月度**，最新值可能带 † 估算标记）；`erp_vs_real = 100/PE − 10Y 实际利率`
 - `events.{window[2],items[{date,type,label,detail,time}],note}`；`type ∈ {fomc, auction, macro, earnings}`
@@ -137,6 +144,8 @@
 9. **广度必须用 `breadth`**（成分股口径，默认 S&P100 近似、可切 sp500）：RSP−SPY 只是相对结构；判断「权重拖累 vs 广泛下跌」看 `adv_ratio` 与 200 日均线上方占比，引用时须注明 `universe_label`。
 10. **估值只作约束**：PE 为滚动月度、`pe_pct10y` 为近 10 年分位；ERP=盈利收益率−实际利率。缺个股估值分位与盈利预测修正，不能据此断言「贵/便宜」。
 11. **事件需带日期与来源**：预期值来自 Nasdaq 汇总，写作「市场一致预期」；无实际值与 surprise 统计，不得事后诸葛式归因。
+12. **通胀链条不可当因果**：油价→盈亏平衡是经验传导；黄金与实际利率的机会成本关系近年有漂移（央行购金、地缘溢价）；
+    CPI 为月度同比、有发布滞后，不能用于判断当日行情。引用 `inflation` 时必须注明是「盈亏平衡」而非「通胀预期」本身。
 
 ## 5. 已知工程坑
 

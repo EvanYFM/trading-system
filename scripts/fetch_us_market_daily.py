@@ -574,6 +574,80 @@ def fetch_earnings_events(days: int = 10, watch: set[str] | None = None) -> list
             print(f"  [warn] earnings {d}: {e}", flush=True)
     return out
 
+def _weekly(series: list[tuple[str, float]], max_points: int = 300) -> list[list]:
+    """日频 → 周频（取每周最后一个观测），并截断到 max_points。"""
+    if not series:
+        return []
+    by_week: dict[str, tuple[str, float]] = {}
+    for d, v in series:
+        try:
+            iso = datetime.strptime(d, "%Y-%m-%d").isocalendar()
+        except ValueError:
+            continue
+        by_week[f"{iso[0]}-W{iso[1]:02d}"] = (d, v)
+    out = [[d, round(v, 4)] for _, (d, v) in sorted(by_week.items())]
+    return out[-max_points:]
+
+def build_inflation_block() -> dict | None:
+    """通胀预期与现实利率：盈亏平衡、实际利率、油/金、CPI 同比。
+    数据：FRED T10YIE / DFII10 / DGS10 / CPIAUCSL；Yahoo CL=F / GC=F / ^GSPC（5 年）。"""
+    try:
+        be = fred_series("T10YIE", 1500)
+        real = fred_series("DFII10", 1500)
+        nom = fred_series("DGS10", 1500)
+        cpi = fred_series("CPIAUCSL", 40)
+        wti = yahoo_daily("CL=F", "5y")
+        gold = yahoo_daily("GC=F", "5y")
+        spx = yahoo_daily("^GSPC", "5y")
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] inflation: {e}", flush=True)
+        return None
+    if not (be and real and gold and wti):
+        return None
+
+    # CPI 同比（月度）
+    cpi_yoy = []
+    for i in range(12, len(cpi)):
+        base = cpi[i - 12][1]
+        if base:
+            cpi_yoy.append([cpi[i][0][:7], round((cpi[i][1] / base - 1) * 100, 2)])
+
+    gold_map = dict(gold)
+    go = [[d, round(gold_map[d] / w, 4)] for d, w in wti if d in gold_map and w]
+    go_w = _weekly(go)
+
+    # 归一化（首点=100），用于比较相对表现
+    def indexed(rows: list[list]) -> list[list]:
+        if not rows:
+            return []
+        base = rows[0][1]
+        return [[d, round(v / base * 100, 1)] for d, v in rows] if base else []
+
+    spx_w = _weekly(spx)
+    go_idx = indexed(go_w)
+    spx_idx = indexed(spx_w)
+
+    latest = {
+        "be10": last_v(be), "real10": last_v(real), "nom10": last_v(nom),
+        "wti": wti[-1][1] if wti else None, "gold": gold[-1][1] if gold else None,
+        "gold_oil": round(gold[-1][1] / wti[-1][1], 2) if (wti and gold and wti[-1][1]) else None,
+        "cpi_yoy": cpi_yoy[-1][1] if cpi_yoy else None,
+        "cpi_month": cpi_yoy[-1][0] if cpi_yoy else None,
+    }
+    return {
+        "as_of": be[-1][0] if be else None,
+        "latest": latest,
+        "series": {
+            "be10": _weekly(be), "real10": _weekly(real), "nom10": _weekly(nom),
+            "wti": _weekly(wti), "gold": _weekly(gold),
+            "gold_oil": go_w, "spx_idx": spx_idx, "gold_oil_idx": go_idx,
+            "cpi_yoy": cpi_yoy,
+        },
+        "note": ("盈亏平衡=名义−实际，含通胀风险溢价与流动性因素，不等于纯粹的通胀预期；"
+                 "油价→通胀预期为经验关系而非因果；黄金与实际利率为机会成本关系，近年相关性有漂移。"),
+        "source": "FRED T10YIE/DFII10/DGS10/CPIAUCSL · Yahoo CL=F/GC=F/^GSPC（周频抽样，CPI 为同比）",
+    }
+
 def rules_calls(snap: dict) -> dict:
     """规则版研判兜底：不依赖任何模型，仅用快照数字拼装，供 Actions 无人值守时使用。
     自动化 agent 之后会用 LLM 版覆盖（apply_us_market_calls.py），前端按 generated_by 标注。"""
@@ -1016,6 +1090,10 @@ def main() -> int:
             notes.append("估值：multpl PE 获取失败，显示「—」")
     except Exception as e:  # noqa: BLE001
         notes.append(f"估值：{e}")
+    inflation = build_inflation_block()
+    if inflation is None:
+        notes.append("通胀与实际利率：FRED/Yahoo 序列不可用，显示「—」")
+
     watch_syms = ({s for s, _ in MAG7}
                   | {s for _, members in AI_THEMES.values() for s, _ in members}
                   | {t for _, members in WATCHLIST.values() for t, _ in members})
@@ -1043,6 +1121,7 @@ def main() -> int:
         "structure": structure,
         "breadth": breadth,
         "valuation": valuation,
+        "inflation": inflation,
         "events": {"window": [datetime.now(CN_TZ).strftime("%Y-%m-%d"),
                               (datetime.now(CN_TZ) + timedelta(days=14)).strftime("%Y-%m-%d")],
                    "items": events,
