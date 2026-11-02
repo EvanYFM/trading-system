@@ -55,7 +55,7 @@
 | 尾部风险：SKEW / VVIX | CBOE 全史 CSV（`cdn.cboe.com/.../SKEW_History.csv`、`VVIX_History.csv`，307 跳转，urllib 自动跟随） | 无需 | 失败 → 「—」 |
 | 期权情绪：Put/Call | CBOE 每日统计页内嵌 JSON（SSR HTML，正则抓取 TOTAL/INDEX/EQUITY） | 无需 | 页面改版 → 返回 None → 「—」并写 notes |
 | 跨资产：铜金比 / USD/JPY | Yahoo `HG=F` ÷ `GC=F`；`JPY=X`（即 USD/JPY） | 无需 | 失败 → 「—」 |
-| 真实广度：S&P500 成分股日线 | Wikipedia `List_of_S%26P_500_companies`（wikitext，`{{NyseSymbol\\|X}}`/`{{NasdaqSymbol\\|X}}`）+ Yahoo 批量（8 并发，约 80s） | 无需 | 列表失败回退 S&P100 静态清单；个股失败剔除并记录 covered |
+| 真实广度：S&P500 成分股日线 | Wikipedia `List_of_S%26P_500_companies`（wikitext，`{{NyseSymbol\\|X}}`/`{{NasdaqSymbol\\|X}}`）+ Yahoo 批量（8 并发，约 80s） | 无需 | 列表失败先读 `config/sp500_symbols.json` 缓存（上次成功抓取）；**无缓存才**回退 S&P100 近似并同步改写 `universe_label/universe_key`；个股失败剔除并记录 covered |
 | 估值：标普500 滚动 PE | multpl.com `s-p-500-pe-ratio/table/by-month`（HTML 表格） | 无需 | 失败 → 「—」 |
 | 通胀预期 / 实际利率 | FRED `T10YIE` / `DFII10` / `DGS10`（日频，取 1500 条≈5.8 年） | FRED key | 失败 → 该图空白 |
 | CPI 同比 | FRED `CPIAUCSL`（月度，40 期算同比） | FRED key | 同上 |
@@ -111,8 +111,8 @@
 
 | 口径 | 触发方式 | 覆盖 | 耗时 | 适用 |
 |------|----------|------|------|------|
-| `sp100`（默认） | 默认；或 `--breadth-universe sp100` / 环境变量 `US_BREADTH_UNIVERSE=sp100` | 95 只蓝筹（自维护 OEX 近似，季度复核） | ~15s | 日常快速复盘 |
-| `sp500` | `--breadth-universe sp500` / `US_BREADTH_UNIVERSE=sp500` | 约 502 只（维基官方成分） | ~80s | 需要完整广度时 |
+| `sp100`（可选·近似） | `--breadth-universe sp100` / 环境变量 `US_BREADTH_UNIVERSE=sp100` | 95 只蓝筹（自维护 OEX 近似，季度复核） | ~15s | 仅快速手工复盘；**会高估广度**（10-30 实测 +5.2pp） |
+| `sp500`（默认） | 默认；或显式 `--breadth-universe sp500` | 约 502 只（维基官方成分，本地缓存兜底） | ~80s | 日更标准口径，**跨日可比** |
 
 - 切换后快照 `breadth.universe_key/universe_label/upgrade` 会同步变化，页面第⑥板块会显示当前口径与升级入口。
 - 自维护清单：`SP100_LIST`（季度复核一次；官方 OEX 名单需 S&P DJI 授权，维基无该页）。
@@ -131,17 +131,26 @@
 
 **结论**：新接 MCP 只能补「个股估值分位」（Wind，代理侧手工刷新），其余缺口仍需付费源或工具侧修复。
 
+## 3d. 富途 MCP 覆盖评估（2026-11-02 实测）
+
+完整评估见 `docs/us-market-futu-coverage-20261102.md`。要点：
+
+- **可替代**：指数/ETF/个股日线与多周期涨跌、11 板块、Mag7 与 AI 链、VIX/VIX3M/VVIX/SKEW（同日同源）、S&P500 全成分股涨跌家数（`index_raise_count/fall_count`，1 次调用）、指数 PE 日频 10 年分位。
+- **不可替代**：FRED 全系（SOFR/EFFR/IORB、WALCL/TGA/RRP、HY OAS、TIPS 实际利率、盈亏平衡、CPI）、财政部全期限曲线（富途只有 3M/5Y/10Y/30Y 四个 Cboe 点位）、ACM 期限溢价、MOVE、DXY、拍卖日历、财报日历、Put/Call。
+- **架构约束**：MCP 走远端 OpenD（本机 `→ 123.249.42.199:11111`），本机无 `futu` SDK，**脚本无法调用**，只能由 agent 在会话内用。因此定位是**校验层**，不接管 07:00 采集。
+- **校验工具**：`scripts/check_us_market_futu.py --date YYYYMMDD`（读 `tmp/futu_<date>.json`，输出 `tmp/futu-crosscheck/<date>.md`，不写快照）。CRIT 三类：读数日期与快照不符、指数收盘对不上、广度口径降级且 adv_ratio 偏差 >5pp。
+
 ## 4b. 口径纪律（防误读·2026-10-25 固化）
 
 1. **日期对齐**：跨序列比较前先核对日期；`term=null` 时不得判断期限结构（10-23 曾出现 VIX 10/23 与 VIX3M 10/22 混比）。
 2. **收益率与价格反向**：收益率高=价格低，禁用「贵/便宜」；20Y>30Y 只能写「长端凸点 / 20Y−30Y 价差」，**不是倒挂**，也不能单独证明供给冲击。
 3. **利率两套分解不可相加**：A（名义=实际+盈亏平衡，恒等式）与 B（ACM：预期短端路径+期限溢价）分开陈述。
 4. **比值只谈变化**：SPHB/SPLV、XLY/XLP 等比值绝对水平无统一经济含义，禁写「比值>1=进攻」。
-5. **广度口径**：`breadth` 段为个股口径（默认 S&P100 近似、可切 sp500），引用须带 `universe_label`；`structure` 里的 RSP−SPY 只是相对结构线索，**不能替代广度**，也不得据此断言「市场广度」。
+5. **广度口径**：`breadth` 段为个股口径（默认 S&P500 全成分股，sp100 仅快速手工），引用须带 `universe_label`；`structure` 里的 RSP−SPY 只是相对结构线索，**不能替代广度**，也不得据此断言「市场广度」。
 6. **「全面避险」判定门槛**：指数跌 + RSP 跌 + AI 链跌 + `sector_up≤2` 同时成立；否则用「结构性去AI / 分化回落」。
 7. **流动性为代理**：净流动性≠银行准备金≠股市资金流；引用须带 WALCL/TGA/RRP 各自日期。
 8. **研判分时间维度**：每条标注 h（1D/5D/20D），单日反向不推翻 20–60 日判断。
-9. **广度必须用 `breadth`**（成分股口径，默认 S&P100 近似、可切 sp500）：RSP−SPY 只是相对结构；判断「权重拖累 vs 广泛下跌」看 `adv_ratio` 与 200 日均线上方占比，引用时须注明 `universe_label`。
+9. **广度必须用 `breadth`**（成分股口径，默认 S&P500 全成分股，sp100 仅快速手工）：RSP−SPY 只是相对结构；判断「权重拖累 vs 广泛下跌」看 `adv_ratio` 与 200 日均线上方占比，引用时须注明 `universe_label`。
 10. **估值只作约束**：PE 为滚动月度、`pe_pct10y` 为近 10 年分位；ERP=盈利收益率−实际利率。缺个股估值分位与盈利预测修正，不能据此断言「贵/便宜」。
 11. **事件需带日期与来源**：预期值来自 Nasdaq 汇总，写作「市场一致预期」；无实际值与 surprise 统计，不得事后诸葛式归因。
 12. **通胀链条不可当因果**：油价→盈亏平衡是经验传导；黄金与实际利率的机会成本关系近年有漂移（央行购金、地缘溢价）；
@@ -175,6 +184,16 @@
     若怀疑 CDN 陈旧，先看响应头 `Last-Modified / Age / x-proxy-cache`，不要凭 body 下结论。
 13. **采集耗时可能显著拉长**：常态约 2.5 分钟；2026-10-30 实测 5m51s，慢在第 5c 步（广度/估值/事件日历），
     属外部站点响应慢而非挂死，日志停在该行时不要提前判失败或重启（重启会重复下载 ACM 10MB）。
+14. **`structure.regime` 曾误判（2026-11-02 修）**：原实现用 `spread > 0.2`（等权相对抗跌）单独触发
+    `structural-deai`，而该标签 desc 写的是「等权上涨 / 多数个股在涨」。2026-10-30 实例：RSP −0.79%、
+    全成分股仅 45.3% 上涨，仍被判「结构性去AI」，与 §4b 规则 6 冲突。现改为纯函数
+    `classify_regime()`：该标签要求等权**实际上涨**，等权下跌时按「AI 链/板块逆势」分流到
+    `mixed-pullback` 或 `broad-riskoff`。回归用例见 `tests/test_us_market_regime.py`。
+    **已发布的历史快照不重建**，故 20261030 仍带旧标签。
+15. **广度默认口径已切全成分股（2026-11-02）**：默认 `sp500`（约 502 只，+65s），理由是 sp100 近似
+    在「权重与广泛个股背离」的日子会给出反向信号（10-30：50.5% vs 45.3%）。维基失败时读
+    `config/sp500_symbols.json` 缓存，无缓存才降级 sp100 并**改写标签**（原实现 `SP100_FALLBACK`
+    未定义，维基失败会抛 NameError 导致整段广度显示「—」）。
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
 
@@ -226,6 +245,7 @@ git push origin main
 ## 7. 验收清单
 
 - [ ] 快照 JSON 全部核心字段非 null（或为已知「—」项且有 notes 标注）
+- [ ] `breadth.universe_key == "sp500"`；若为 `sp100`，必须确认是降级（notes/日志有 `[warn]`），不得当成全成分股引用
 - [ ] 本地 `python -m http.server` 预览：charts ≥ 6 渲染、无空白模块、红涨绿跌
 - [ ] 线上 `us-market/data/dashboard-meta.json` latestDate = 美东最近交易日
 - [ ] `data:` 提交 CI（guard-data-publish）success

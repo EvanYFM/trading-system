@@ -30,6 +30,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = REPO_ROOT.parent
 DEPLOY_DATA = WORKSPACE / "futures-workstation-deploy2" / "us-market" / "data"
+SP500_CACHE = REPO_ROOT / "config" / "sp500_symbols.json"
 VENDOR = Path(__file__).resolve().parent / "vendor"
 if VENDOR.exists():
     sys.path.insert(0, str(VENDOR))
@@ -230,6 +231,42 @@ def ratio_series(a: list[tuple[str, float]], b: list[tuple[str, float]]) -> list
     ma, mb = dict(a), dict(b)
     return [(d, ma[d] / mb[d]) for d in sorted(set(ma) & set(mb)) if mb[d]]
 
+REGIME_LABELS = {
+    "structural-deai": ("结构性去AI", "指数下跌但等权上涨——抛压集中在权重/AI 链，多数个股在涨"),
+    "mixed-pullback": ("分化回落", "指数与等权同跌，但 AI 链或部分板块逆势——不是全市场同向失血"),
+    "broad-riskoff": ("全面避险", "指数与等权同跌且逆势板块稀少——抛压接近全市场"),
+    "broad-riskon": ("全面风险偏好回升", "指数与宽度同涨——上涨扩散"),
+    "narrow-rally": ("窄幅抱团上涨", "指数上涨但等权落后——少数权重股拉动"),
+}
+
+def classify_regime(spx_d1: float | None, rsp_d1: float | None, spread: float | None,
+                    ai_vs_spx: float | None, sector_up: int | None) -> dict:
+    """结构判别（纯函数，便于自检）。
+
+    2026-11-02 修正：原实现用 `spread > 0.2` 单独触发 structural-deai，把「等权相对抗跌
+    0.2pp」也算成该标签，且 desc 会写出与事实相反的「多数个股在涨」——10-30 实例：
+    RSP −0.79%（下跌）、全成分股仅 45.3% 上涨，却被判为「结构性去AI」。
+    现按文档 §4b 规则 6 收紧：该标签要求等权**实际上涨**；等权下跌时改判
+    分化回落（有 AI 链或 ≥3 板块逆势）或全面避险（逆势稀少）。
+    """
+    if spx_d1 is None or spread is None:
+        return {"code": "unknown", "label": "数据不足", "desc": ""}
+    if spx_d1 < 0:
+        if rsp_d1 is not None and rsp_d1 > 0:
+            code = "structural-deai" if spread > 0.2 else "mixed-pullback"
+        elif rsp_d1 is None:
+            code = "mixed-pullback"
+        elif (ai_vs_spx or 0) > 0.3 or (sector_up or 0) >= 3:
+            code = "mixed-pullback"
+        else:
+            code = "broad-riskoff"
+    elif spread > 0.2:
+        code = "broad-riskon"
+    else:
+        code = "narrow-rally"
+    label, desc = REGIME_LABELS[code]
+    return {"code": code, "label": label, "desc": desc}
+
 def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
     """结构判别：指数层 vs 宽度层，回答「全面避险」还是「结构性去AI」。
     口径：RSP−SPY 当日差 = 宽度；AI 链等权 vs 非AI 8行业等权；z≥2 个股数（跟踪池口径）。"""
@@ -275,25 +312,8 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
                     if (ret_n(series.get(s, []), 1) or 0) > 0)
     ai_vs_spx = round(ai_d1 - spx_d1, 2) if (ai_d1 is not None and spx_d1 is not None) else None
 
-    # 判定顺序：结构分化 → 分化回落 → 全面避险 → 全面 risk-on → 窄幅抱团
-    # 说明：RSP/SPY 只是「相对结构」线索，不等于完整市场广度（上涨家数/均线广度需成分股数据）
-    regime = {"code": "unknown", "label": "数据不足", "desc": ""}
-    if spx_d1 is not None and spread is not None:
-        if spx_d1 < 0 and spread > 0.2:
-            regime = {"code": "structural-deai", "label": "结构性去AI",
-                      "desc": "指数下跌但等权上涨——抛压集中在权重/AI 链，多数个股在涨"}
-        elif spx_d1 < 0 and ((ai_vs_spx or 0) > 0.3 or sector_up >= 3):
-            regime = {"code": "mixed-pullback", "label": "分化回落",
-                      "desc": "指数与等权同跌，但 AI 链或部分板块逆势——不是全市场同向失血"}
-        elif spx_d1 < 0:
-            regime = {"code": "broad-riskoff", "label": "全面避险",
-                      "desc": "指数与等权同跌且逆势板块稀少——抛压接近全市场"}
-        elif spread > 0.2:
-            regime = {"code": "broad-riskon", "label": "全面风险偏好回升",
-                      "desc": "指数与宽度同涨——上涨扩散"}
-        else:
-            regime = {"code": "narrow-rally", "label": "窄幅抱团上涨",
-                      "desc": "指数上涨但等权落后——少数权重股拉动"}
+    # 判定顺序与阈值见 classify_regime()；RSP/SPY 只是「相对结构」线索，不等于市场广度
+    regime = classify_regime(spx_d1, rsp_d1, spread, ai_vs_spx, sector_up)
 
     watch = []
     for gkey, (gname, members) in WATCHLIST.items():
@@ -318,37 +338,66 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
     }
 
 # ---------------------------------------------------------------- 广度 / 估值 / 事件
-# S&P100（OEX）近似口径：蓝筹 100 只，季度复核一次；官方名单需 S&P DJI 授权/付费源，
-# 若无法维护可切换全成分股口径：US_BREADTH_UNIVERSE=sp500 或 --breadth-universe sp500
+# 广度口径（2026-11-02 起默认全成分股）：
+#   sp500 = 维基官方成分约 502 只（默认，约 80s）——口径唯一，跨日可比，判断「权重拖累 vs 广泛下跌」才成立
+#   sp100 = 自维护蓝筹近似 95 只（约 15s）——仅用于快速手工复盘，**会高估广度**
+#   环境变量 US_BREADTH_UNIVERSE 或 --breadth-universe 覆盖
+# 实测反例（2026-10-30）：sp100 近似 48/47=50.5% 上涨，全成分股 228/275=45.3% 上涨，差 5.2pp。
 SP100_LIST = """AAPL MSFT NVDA GOOGL AMZN META TSLA AVGO ORCL CRM ADBE AMD INTC QCOM TXN MU AMAT
 LRCX KLAC ADI NOW INTU IBM CSCO ACN NFLX DIS CMCSA TMUS VZ T BRK-B JPM V MA BAC WFC GS MS
 AXP BLK SPGI C SCHW CB PGR USB LLY UNH JNJ ABBV MRK PFE TMO ABT DHR AMGN GILD VRTX REGN
 ISRG MDT SYK BMY WMT COST PG KO PEP PM MO MCD SBUX NKE HD LOW TGT TJX CAT DE HON UPS RTX
 LMT GE BA UNP XOM CVX COP SLB LIN NEE DUK SO""".split()
-BREADTH_UNIVERSE = os.environ.get("US_BREADTH_UNIVERSE", "sp100").strip().lower()
+BREADTH_UNIVERSE = os.environ.get("US_BREADTH_UNIVERSE", "sp500").strip().lower()
 
 def fetch_sp100_symbols() -> list[str]:
     return sorted(set(SP100_LIST))
 
-def pick_universe(kind: str) -> tuple[list[str], str]:
-    """返回 (成分列表, 口径标签)。sp500=维基官方成分；sp100=自维护蓝筹近似。"""
-    if kind == "sp500":
-        return fetch_sp500_symbols(), "S&P 500（全成分股）"
-    return fetch_sp100_symbols(), "S&P 100（OEX 近似，季度复核）"
+def pick_universe(kind: str) -> tuple[list[str], str, str]:
+    """返回 (成分列表, 口径标签, 口径键)。
 
-def fetch_sp500_symbols() -> list[str]:
-    """S&P 500 成分股（维基 wikitext）；失败回退 S&P100 静态清单。"""
+    sp500 取数失败时**降级为 sp100 并同步改写标签/键**——不能拿 95 只的读数冒充全成分股。
+    """
+    if kind == "sp500":
+        syms = fetch_sp500_symbols()
+        if syms and len(syms) >= 450:
+            return syms, "S&P 500（全成分股）", "sp500"
+        print("  [warn] S&P500 成分股列表不可用，广度降级为 S&P100 近似口径", flush=True)
+    return fetch_sp100_symbols(), "S&P 100（OEX 近似，季度复核）", "sp100"
+
+def fetch_sp500_symbols() -> list[str] | None:
+    """S&P 500 成分股：维基 wikitext → 本地缓存 → None（由 pick_universe 降级）。
+
+    维基不可用时读 config/sp500_symbols.json（上次成功抓取的快照），避免一次外部站点抖动
+    就把全成分股口径打回 95 只近似口径。
+    """
     try:
         url = ("https://en.wikipedia.org/w/api.php?action=parse&page=List_of_S%26P_500_companies"
                "&prop=wikitext&format=json&formatversion=2")
         wt = json.loads(http_get(url))["parse"]["wikitext"]
         syms = re.findall(r"\{\{(?:NyseSymbol|NasdaqSymbol)\|([A-Z.\-]+)\}\}", wt)
-        syms = [s.replace(".", "-") for s in syms]
+        syms = sorted({s.replace(".", "-") for s in syms})
         if len(syms) >= 450:
-            return sorted(set(syms))
+            try:
+                SP500_CACHE.parent.mkdir(parents=True, exist_ok=True)
+                SP500_CACHE.write_text(json.dumps(
+                    {"as_of": datetime.now(CN_TZ).strftime("%Y-%m-%d"),
+                     "source": "wikipedia", "symbols": syms}, ensure_ascii=False), encoding="utf-8")
+            except OSError as e:  # noqa: BLE001
+                print(f"  [warn] S&P500 缓存写入失败: {e}", flush=True)
+            return syms
+        print(f"  [warn] S&P500 列表条数异常（{len(syms)} 只），改用本地缓存", flush=True)
     except Exception as e:  # noqa: BLE001
-        print(f"  [warn] S&P500 列表: {e}", flush=True)
-    return sorted(set(SP100_FALLBACK))
+        print(f"  [warn] S&P500 列表: {e}；改用本地缓存", flush=True)
+    try:
+        cache = json.loads(SP500_CACHE.read_text(encoding="utf-8"))
+        syms = [s for s in cache.get("symbols", []) if isinstance(s, str)]
+        if len(syms) >= 450:
+            print(f"  [info] 使用本地成分股缓存 {cache.get('as_of')}（{len(syms)} 只）", flush=True)
+            return syms
+    except (OSError, ValueError):
+        pass
+    return None
 
 def yahoo_batch(symbols: list[str], workers: int = 8) -> dict[str, list[tuple[str, float]]]:
     """并发抓 1 年日线，单 symbol 失败隔离。"""
@@ -382,7 +431,7 @@ def yahoo_batch(symbols: list[str], workers: int = 8) -> dict[str, list[tuple[st
 
 def build_breadth(symbols: list[str], series: dict[str, list[tuple[str, float]]],
                   spx: list[tuple[str, float]], universe_label: str = "",
-                  universe_key: str = "sp100") -> dict:
+                  universe_key: str = "sp500") -> dict:
     """真实广度：全成分股口径的涨跌家数与均线/新高新低。"""
     if not spx:
         return {"error": "no spx"}
@@ -429,8 +478,8 @@ def build_breadth(symbols: list[str], series: dict[str, list[tuple[str, float]]]
         "universe_key": universe_key,
         "universe_label": universe_label or "S&P 500（全成分股）",
         "note": f"口径：{universe_label or 'S&P500'} {used}/{len(symbols)} 只（近1年日线）；停牌/退市/取数失败自动剔除",
-        "upgrade": ("如需全成分股：环境变量 US_BREADTH_UNIVERSE=sp500，或 --breadth-universe sp500（约 80 秒）")
-                    if universe_key != "sp500" else "如需加速：--breadth-universe sp100（约 15 秒）",
+        "upgrade": ("当前为 S&P100 近似口径（95 只蓝筹，会高估广度）；全成分股：--breadth-universe sp500（约 80 秒）")
+                    if universe_key != "sp500" else "全成分股口径；如需加速可 --breadth-universe sp100（约 15 秒，会高估广度）",
     }
 
 def build_valuation(real10: float | None) -> dict | None:
@@ -909,7 +958,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--breadth-universe", default=BREADTH_UNIVERSE, choices=["sp100", "sp500"],
-                    help="广度口径：sp100（默认，约15s）或 sp500（全成分股，约80s）")
+                    help="广度口径：sp500（默认，全成分股约80s，跨日可比）或 sp100（近似95只约15s，会高估广度）")
     ap.add_argument("--calls-mode", default="fallback", choices=["fallback", "off"],
                     help="研判兜底：fallback=无 LLM 时写入规则版；off=留空（默认 fallback，供 Actions 无人值守）")
     ap.add_argument("--out-dir", default=str(DEPLOY_DATA))
@@ -1077,11 +1126,11 @@ def main() -> int:
     print("[5c/6] 真实广度 / 估值 / 事件日历…", flush=True)
     breadth, valuation = None, None
     try:
-        sp_symbols, univ_label = pick_universe(args.breadth_universe)
+        sp_symbols, univ_label, univ_key = pick_universe(args.breadth_universe)
         print(f"  广度口径 = {univ_label}（{len(sp_symbols)} 只）", flush=True)
         breadth_series = yahoo_batch(sp_symbols, workers=10 if len(sp_symbols) <= 120 else 8)
         breadth = build_breadth(sp_symbols, breadth_series, spx,
-                                univ_label, args.breadth_universe)
+                                univ_label, univ_key)
     except Exception as e:  # noqa: BLE001
         notes.append(f"真实广度：成分股批量取数失败（{e}），显示「—」")
     try:
