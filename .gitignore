@@ -53,3 +53,6 @@ Thumbs.db
 
 # The private Sites deployment wrapper has its own repository.
 sites/research_dashboard/
+
+# S&P500 成分股缓存（每次成功抓取重写 as_of，属机读缓存不入库）
+config/sp500_symbols.json

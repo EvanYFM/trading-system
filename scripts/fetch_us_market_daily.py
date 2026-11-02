@@ -1128,6 +1128,10 @@ def main() -> int:
     try:
         sp_symbols, univ_label, univ_key = pick_universe(args.breadth_universe)
         print(f"  广度口径 = {univ_label}（{len(sp_symbols)} 只）", flush=True)
+        # 降级必须落 notes：否则线上只看到 label 变化，读者无法判断是「口径选择」还是「取数失败降级」
+        if args.breadth_universe == "sp500" and univ_key != "sp500":
+            notes.append(f"真实广度：S&P500 成分股列表不可用且无本地缓存，已降级为 "
+                         f"S&P100 近似口径（{len(sp_symbols)} 只，会高估广度），不得当作全成分股引用")
         breadth_series = yahoo_batch(sp_symbols, workers=10 if len(sp_symbols) <= 120 else 8)
         breadth = build_breadth(sp_symbols, breadth_series, spx,
                                 univ_label, univ_key)
