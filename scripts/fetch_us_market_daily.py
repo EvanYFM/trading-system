@@ -10,7 +10,9 @@
   - 缺失数据一律 None（前端显示「—」），绝不虚构；notes 写明口径来源
   - 当日快照已存在 → 幂等跳过（--force 强制重建）
 依赖：仅标准库 + vendor/xlrd（ACM 期限溢价 .xls 解析）
-用法：python scripts/fetch_us_market_daily.py [--force] [--out-dir PATH]
+用法：python scripts/fetch_us_market_daily.py [--force] [--date YYYYMMDD] [--out-dir PATH]
+     --date 为历史日回放：按指定美东交易日重建快照（非交易日自动回退到之前最近交易日）。
+     回放与实时共用同一套计算，差别只在「所有取数序列按 as-of 截断」。
 """
 from __future__ import annotations
 
@@ -37,6 +39,28 @@ if VENDOR.exists():
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) us-market-pipeline/1.0"}
 CN_TZ = timezone(timedelta(hours=8))
+
+# ---------------------------------------------------------------- as-of 回放
+# 设计要点（2026-11-05）：脚本内所有下游计算都以「序列末点」为当期
+# （ret_n 取 series[-1]，均线/新高新低取 closes[-n:]，分位取 pts[-1]，term 比 vix 与 vix3m 末点）。
+# 因此历史日回放不必改任何计算函数，只需在**每个取数出口**按 as-of 截断，
+# 下游自然回到指定交易日。这是最小改动面，也是唯一不会产生双份逻辑的实现方式。
+AS_OF: str | None = None  # "YYYY-MM-DD"；None = 实时（最新交易日）
+
+
+def as_of_truncate(series: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """截断到 AS_OF（含）为止；AS_OF 为空时原样返回。日期键恒为 YYYY-MM-DD。"""
+    if not AS_OF or not series:
+        return series
+    return [x for x in series if x[0] <= AS_OF]
+
+
+def as_of_anchor() -> datetime:
+    """事件日历/交易日的基准时点：回放取 as-of 当日 00:00（+08:00），实时取当前时间。"""
+    if AS_OF:
+        return datetime.strptime(AS_OF, "%Y-%m-%d").replace(tzinfo=CN_TZ)
+    return datetime.now(CN_TZ)
+
 
 # ---------------------------------------------------------------- 标的清单
 INDICES = [  # (yahoo, key, 中文名)
@@ -132,7 +156,7 @@ def yahoo_daily(symbol: str, rng: str = "1y") -> list[tuple[str, float]]:
         dedup = {}
         for k, v in out:
             dedup[k] = v
-        return sorted(dedup.items())
+        return as_of_truncate(sorted(dedup.items()))
     except Exception as e:  # noqa: BLE001
         print(f"  [warn] yahoo {symbol}: {e}", flush=True)
         return []
@@ -185,6 +209,9 @@ def treasury_curve_csv(year: int, real: bool = False) -> dict[str, dict]:
             except ValueError:
                 rec[h] = None
         out[row[0]] = rec
+    if AS_OF:
+        cut = datetime.strptime(AS_OF, "%Y-%m-%d")
+        out = {k: v for k, v in out.items() if datetime.strptime(k, "%m/%d/%Y") <= cut}
     return out
 
 def curve_on_or_before(curves: dict[str, dict], target: datetime) -> tuple[str, dict] | tuple[None, None]:
@@ -200,14 +227,20 @@ def curve_on_or_before(curves: dict[str, dict], target: datetime) -> tuple[str, 
 
 # ---------------------------------------------------------------- FRED / 流动性
 def fred_series(series_id: str, limit: int = 30) -> list[tuple[str, float]]:
-    """FRED 单序列 → [(YYYY-MM-DD, value)] 升序；失败返回 []。"""
+    """FRED 单序列 → [(YYYY-MM-DD, value)] 升序；失败返回 []。
+
+    回放时放大取数条数再截断：limit 是「最近 N 条」，若 as-of 距今天较远，
+    原 limit 会把窗口整个落在 as-of 之后，导致 series 为空或 chg20 失真。
+    """
     try:
         key = FRED_KEY_FILE.read_text(encoding="utf-8").strip()
+        if AS_OF:
+            limit = min(max(limit * 4, 120), 1200)
         url = (f"https://api.stlouisfed.org/fred/series/observations?series_id={series_id}"
                f"&api_key={key}&file_type=json&sort_order=desc&limit={limit}")
         obs = http_json(url).get("observations", [])
         out = [(o["date"], float(o["value"])) for o in obs if o["value"] not in (".", "")]
-        return sorted(out)
+        return as_of_truncate(sorted(out))
     except Exception as e:  # noqa: BLE001
         print(f"  [warn] FRED {series_id}: {e}", flush=True)
         return []
@@ -429,7 +462,7 @@ def yahoo_batch(symbols: list[str], workers: int = 8) -> dict[str, list[tuple[st
                     dstr = datetime.fromtimestamp(t, tz=timezone.utc).astimezone(
                         timezone(timedelta(hours=-4))).strftime("%Y-%m-%d")
                     out[dstr] = float(c)
-                return sym, sorted(out.items())
+                return sym, as_of_truncate(sorted(out.items()))
             except Exception:  # noqa: BLE001
                 if attempt:
                     return sym, []
@@ -511,6 +544,8 @@ def build_valuation(real10: float | None) -> dict | None:
             dt = datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%b %d %Y")
             # 值单元格含 &#x2002; 等实体，取最后一个数字才是 PE
             pts.append((dt.strftime("%Y-%m-%d"), float(nums[-1])))
+        if AS_OF:
+            pts = [p for p in pts if p[0] <= AS_OF]
         if not pts:
             return None
         pts.sort()
@@ -535,7 +570,7 @@ MACRO_KEYWORDS = ("CPI", "Core PCE", "PCE Price", "Nonfarm", "Unemployment Rate"
 
 def fetch_macro_events(days: int = 7) -> list[dict]:
     out = []
-    base = datetime.now(CN_TZ)
+    base = as_of_anchor()
     for i in range(days):
         d = (base + timedelta(days=i)).strftime("%Y-%m-%d")
         try:
@@ -592,7 +627,7 @@ def fetch_fomc_dates() -> list[dict]:
     out = []
     try:
         html = http_get("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm").decode("utf-8", "replace")
-        year = datetime.now(CN_TZ).year
+        year = as_of_anchor().year
         blocks = re.split(r"(\d{4}) FOMC Meetings", html)
         for i in range(1, len(blocks) - 1, 2):
             y = int(blocks[i]); block = blocks[i + 1]
@@ -616,7 +651,7 @@ def fetch_fomc_dates() -> list[dict]:
 def fetch_earnings_events(days: int = 10, watch: set[str] | None = None) -> list[dict]:
     watch = watch or set()
     out = []
-    base = datetime.now(CN_TZ)
+    base = as_of_anchor()
     for i in range(days):
         d = (base + timedelta(days=i)).strftime("%Y-%m-%d")
         try:
@@ -777,14 +812,17 @@ def fetch_cboe_history(name: str) -> list[tuple[str, float]]:
                 out.append((dt, float(r[1])))
             except ValueError:
                 continue
-        return sorted(out)
+        return as_of_truncate(sorted(out))
     except Exception as e:  # noqa: BLE001
         print(f"  [warn] CBOE {name}: {e}", flush=True)
         return []
 
 def fetch_put_call() -> dict | None:
     """CBOE 每日市场统计页内嵌 JSON → 总/指数/股票 Put-Call Ratio。
-    页面为 SSR 渲染，正则抓取；结构变化时返回 None（前端显示「—」）。"""
+    页面为 SSR 渲染，正则抓取；结构变化时返回 None（前端显示「—」）。
+    回放时该页只有当日读数，无法取历史日 → 返回 None（宁缺不造）。"""
+    if AS_OF and AS_OF != datetime.now(CN_TZ).strftime("%Y-%m-%d"):
+        return None
     try:
         html = http_get("https://www.cboe.com/us/options/market_statistics/daily/").decode("utf-8", "replace")
         import re
@@ -944,8 +982,23 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     }
 
 # ---------------------------------------------------------------- ACM 期限溢价
+def _acm_date(v) -> str | None:
+    """ACM 日期单元格 → YYYY-MM-DD；兼容文本（03-Nov-2026 等）与 Excel 日期序列号。"""
+    if isinstance(v, float):
+        try:
+            return (datetime(1899, 12, 30) + timedelta(days=v)).strftime("%Y-%m-%d")
+        except (ValueError, OverflowError):
+            return None
+    s = str(v).strip()
+    for fmt in ("%d-%b-%Y", "%Y-%m-%d", "%m/%d/%Y", "%d-%b-%y"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
 def fetch_acm_tp10() -> dict | None:
-    """NY Fed ACM 日度表 → {date, value}；失败 → None。"""
+    """NY Fed ACM 日度表 → {date, value}；失败 → None。回放时取 as-of 当日或之前最近一条。"""
     try:
         import xlrd  # vendor
         url = "https://www.newyorkfed.org/medialibrary/media/research/data_indicators/ACMTermPremium.xls"
@@ -956,8 +1009,13 @@ def fetch_acm_tp10() -> dict | None:
         col = header.index("ACMTP10")
         for r in range(sheet.nrows - 1, 0, -1):
             v = sheet.cell_value(r, col)
-            if isinstance(v, float):
-                return {"date": str(sheet.cell_value(r, 0)), "value": round(v, 4)}
+            if not isinstance(v, float):
+                continue
+            if AS_OF:
+                d = _acm_date(sheet.cell_value(r, 0))
+                if d is None or d > AS_OF:
+                    continue
+            return {"date": str(sheet.cell_value(r, 0)), "value": round(v, 4)}
         return None
     except Exception as e:  # noqa: BLE001
         print(f"  [warn] ACM TP10: {e}", flush=True)
@@ -965,8 +1023,11 @@ def fetch_acm_tp10() -> dict | None:
 
 # ---------------------------------------------------------------- 主流程
 def main() -> int:
+    global AS_OF
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--date", default=None, metavar="YYYYMMDD",
+                    help="历史日回放：按指定美东交易日重建快照（非交易日自动回退到之前最近交易日）")
     ap.add_argument("--breadth-universe", default=BREADTH_UNIVERSE, choices=["sp100", "sp500"],
                     help="广度口径：sp500（默认，全成分股约80s，跨日可比）或 sp100（近似95只约15s，会高估广度）")
     ap.add_argument("--calls-mode", default="fallback", choices=["fallback", "off"],
@@ -976,6 +1037,18 @@ def main() -> int:
     out_dir = Path(args.out_dir)
     snap_dir = out_dir / "snapshots"
     snap_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.date:
+        try:
+            req = datetime.strptime(args.date, "%Y%m%d")
+        except ValueError:
+            print("FATAL: --date 需为 YYYYMMDD（如 20261103）", flush=True)
+            return 2
+        if req.strftime("%Y-%m-%d") > datetime.now(CN_TZ).strftime("%Y-%m-%d"):
+            print("FATAL: --date 不能晚于今天", flush=True)
+            return 2
+        AS_OF = req.strftime("%Y-%m-%d")
+        print(f"  历史回放 as-of = {AS_OF}", flush=True)
 
     notes: list[str] = []
     print("[1/6] Yahoo 行情采集…", flush=True)
@@ -994,6 +1067,15 @@ def main() -> int:
     trade_date = spx[-1][0]  # 美东交易日
     date_key = trade_date.replace("-", "")
     print(f"  美东交易日 = {trade_date}", flush=True)
+    if AS_OF:
+        if trade_date != AS_OF:
+            print(f"  [info] {AS_OF} 无交易数据（非交易日），回退到最近交易日 {trade_date}", flush=True)
+            notes.append(f"历史回放：{AS_OF} 无交易数据（非交易日/休市），本快照按最近交易日 {trade_date} 重建")
+        else:
+            print("  回放口径：所有取数序列按 as-of 截断，计算与实时运行同源", flush=True)
+        notes.append(f"历史回放（--date {AS_OF}）：取数序列按 as-of 截断重建；"
+                     "期权情绪（CBOE Put/Call）与部分拍卖日历依赖实时接口，当日窗口可能缺失；"
+                     "研判为规则模板版，事后不补观点性判断（避免前视污染）")
 
     meta_path = out_dir / "dashboard-meta.json"
     if (snap_dir / f"{date_key}.json").exists() and not args.force:
@@ -1059,6 +1141,8 @@ def main() -> int:
     liquidity = fetch_liquidity(dict(series), series)
     if not liquidity.get("balances"):
         notes.append("流动性数量（净流动性）：FRED WALCL/TGA/RRP 序列不可用，显示「—」")
+    if AS_OF and not (liquidity.get("vol") or {}).get("put_call"):
+        notes.append("期权情绪（Put/Call）：CBOE 日度统计页仅提供当日读数，历史回放留空「—」")
     if liquidity.get("funding", {}).get("sofr") is None:
         notes.append("资金价格：FRED SOFR/IORB 不可用，显示「—」")
 
@@ -1067,7 +1151,7 @@ def main() -> int:
 
     print("[5b/6] 美债收益率曲线 + 三因子…", flush=True)
     curves, curves_real = {}, {}
-    for yr in (datetime.now(CN_TZ).year - 1, datetime.now(CN_TZ).year):
+    for yr in (as_of_anchor().year - 1, as_of_anchor().year):
         try:
             curves.update(treasury_curve_csv(yr))
             curves_real.update(treasury_curve_csv(yr, real=True))
@@ -1165,8 +1249,14 @@ def main() -> int:
     events += fetch_treasury_auctions(14)
     events += fetch_fomc_dates()
     events += fetch_earnings_events(10, watch_syms)
-    today = datetime.now(CN_TZ).strftime("%Y-%m-%d")
+    anchor = as_of_anchor()
+    today = anchor.strftime("%Y-%m-%d")
     events = [e for e in events if e.get("date") and e["date"] >= today]
+    if AS_OF:
+        # 回放时再设上界：拍卖/财报接口是「实时 future 窗口」，不设上界会把 as-of 之后
+        # 较远日期的事件塞进当日快照。实时运行不加上界，保持原有行为（如远端 FOMC 仍保留）。
+        horizon = (anchor + timedelta(days=14)).strftime("%Y-%m-%d")
+        events = [e for e in events if e["date"] <= horizon]
     events.sort(key=lambda e: (e["date"], {"fomc": 0, "auction": 1, "macro": 2, "earnings": 3}.get(e["type"], 9)))
     events = events[:60]
 
@@ -1185,8 +1275,8 @@ def main() -> int:
         "breadth": breadth,
         "valuation": valuation,
         "inflation": inflation,
-        "events": {"window": [datetime.now(CN_TZ).strftime("%Y-%m-%d"),
-                              (datetime.now(CN_TZ) + timedelta(days=14)).strftime("%Y-%m-%d")],
+        "events": {"window": [today,
+                              (anchor + timedelta(days=14)).strftime("%Y-%m-%d")],
                    "items": events,
                    "note": "来源：Nasdaq 经济/财报日历（含市场一致预期）· TreasuryDirect 拍卖 · Federal Reserve FOMC"},
         "rates": rates_block,

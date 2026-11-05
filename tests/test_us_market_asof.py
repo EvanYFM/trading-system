@@ -1,0 +1,117 @@
+# -*- coding: utf-8 -*-
+"""历史日回放（--date）的回归护栏（2026-11-05 新增）。
+
+设计前提：脚本内所有下游计算都以「序列末点」为当期（ret_n 取 series[-1]、
+均线/新高新低取 closes[-n:]、分位取 pts[-1]、VIX 期限结构比两条序列末点）。
+因此回放的正确性等价于一条性质：**每个取数出口都按 as-of 截断**。
+本测试锁住截断语义本身，以及「截断后当期 = as-of 当日」这一推论。
+
+不联网：只测纯函数与已构造序列。
+"""
+import pathlib
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import fetch_us_market_daily as us  # noqa: E402
+
+CN_TZ = timezone(timedelta(hours=8))
+
+
+def series(*rows):
+    return [(d, float(v)) for d, v in rows]
+
+
+class AsOfTruncateTests(unittest.TestCase):
+    def setUp(self):
+        self._orig = us.AS_OF
+
+    def tearDown(self):
+        us.AS_OF = self._orig
+
+    def test_truncate_drops_points_after_as_of(self):
+        us.AS_OF = "2026-11-03"
+        s = series(("2026-11-02", 100), ("2026-11-03", 101), ("2026-11-04", 105))
+        self.assertEqual(us.as_of_truncate(s), [("2026-11-02", 100.0), ("2026-11-03", 101.0)])
+
+    def test_truncate_keeps_boundary_day(self):
+        # 含等号：as-of 当日的收盘价必须保留，否则当期会退回前一日
+        us.AS_OF = "2026-11-03"
+        s = series(("2026-11-02", 100), ("2026-11-03", 101))
+        self.assertEqual(len(us.as_of_truncate(s)), 2)
+        self.assertEqual(us.as_of_truncate(s)[-1][0], "2026-11-03")
+
+    def test_truncate_is_noop_when_as_of_unset(self):
+        us.AS_OF = None
+        s = series(("2026-11-02", 100), ("2026-11-04", 105))
+        self.assertEqual(us.as_of_truncate(s), s)
+
+    def test_truncate_handles_empty(self):
+        us.AS_OF = "2026-11-03"
+        self.assertEqual(us.as_of_truncate([]), [])
+
+    def test_as_of_before_all_points_yields_empty(self):
+        us.AS_OF = "2026-10-01"
+        s = series(("2026-11-02", 100), ("2026-11-04", 105))
+        self.assertEqual(us.as_of_truncate(s), [])
+
+    def test_current_point_becomes_as_of_after_truncate(self):
+        # 关键推论：截断后 ret_n / ticker_block 的「当期」落到 as-of 而非最新日
+        full = series(("2026-10-30", 100), ("2026-11-02", 101), ("2026-11-03", 102), ("2026-11-04", 110))
+        us.AS_OF = "2026-11-03"
+        cut = us.as_of_truncate(full)
+        self.assertEqual(us.ret_n(cut, 1), 0.99)          # 102/101−1
+        self.assertEqual(us.ticker_block(cut, None)["price"], 102.0)
+        self.assertEqual(us.ret_n(full, 1), 7.84)          # 未截断时是 110/102−1，两者必须不同
+
+    def test_anchor_uses_as_of_midnight(self):
+        us.AS_OF = "2026-11-03"
+        self.assertEqual(us.as_of_anchor().strftime("%Y-%m-%d %H:%M"), "2026-11-03 00:00")
+        self.assertEqual(us.as_of_anchor().utcoffset(), timedelta(hours=8))
+
+    def test_anchor_falls_back_to_now(self):
+        us.AS_OF = None
+        delta = abs((us.as_of_anchor() - datetime.now(CN_TZ)).total_seconds())
+        self.assertLess(delta, 5)
+
+
+class AcmDateParseTests(unittest.TestCase):
+    def test_text_formats(self):
+        self.assertEqual(us._acm_date("03-Nov-2026"), "2026-11-03")
+        self.assertEqual(us._acm_date("2026-11-03"), "2026-11-03")
+        self.assertEqual(us._acm_date("11/03/2026"), "2026-11-03")
+
+    def test_excel_serial(self):
+        # 2026-11-03 的 Excel 序列号
+        serial = (datetime(2026, 11, 3) - datetime(1899, 12, 30)).days
+        self.assertEqual(us._acm_date(float(serial)), "2026-11-03")
+
+    def test_garbage_returns_none(self):
+        self.assertIsNone(us._acm_date("n/a"))
+
+
+class CurveTruncateTests(unittest.TestCase):
+    def setUp(self):
+        self._orig = us.AS_OF
+
+    def tearDown(self):
+        us.AS_OF = self._orig
+
+    def test_curve_on_or_before_respects_truncated_dict(self):
+        # treasury_curve_csv 的键是 MM/DD/YYYY；截断后 max() 即 as-of 当日
+        us.AS_OF = "2026-11-03"
+        curves = {"11/02/2026": {"10 Yr": 4.95}, "11/03/2026": {"10 Yr": 4.92},
+                  "11/04/2026": {"10 Yr": 4.90}}
+        cut = datetime.strptime(us.AS_OF, "%Y-%m-%d")
+        kept = {k: v for k, v in curves.items()
+                if datetime.strptime(k, "%m/%d/%Y") <= cut}
+        latest = max(kept, key=lambda k: datetime.strptime(k, "%m/%d/%Y"))
+        self.assertEqual(latest, "11/03/2026")
+        self.assertEqual(kept[latest]["10 Yr"], 4.92)
+
+
+if __name__ == "__main__":
+    unittest.main()

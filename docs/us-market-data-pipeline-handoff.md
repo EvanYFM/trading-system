@@ -36,6 +36,7 @@
 |---|------|------|------|
 | 1 | 采集计算 | `python scripts/fetch_us_market_daily.py` | 唯一脚本，内部 6 步：Yahoo 行情 → 指数/跨资产 → 板块 → 七巨头/AI → 美债 → 组装 |
 | 2 | 幂等判断 | 脚本内自检 | 当日快照已存在 → 静默退出；`--force` 强制重建 |
+| 2b | 历史日回放（可选） | `python scripts/fetch_us_market_daily.py --date YYYYMMDD` | 按指定美东交易日重建（2026-11-05 起）；非交易日自动回退到之前最近交易日；不可重建项见 §5 坑位 16 |
 | 3 | **生成研判** | `python scripts/apply_us_market_calls.py --file tmp/calls_<date>.json --date <date>` | 由自动化 agent 在快照基础上写 3 条 cards + sig；脚本校验结构与数字密度后写入 `calls`（缺省留空会导致第⑧板块只显示占位） |
 | 4 | 发布 | 自动化内完成 | 仅 `us-market/data/**` 入 `us-market:` 提交（**禁用 `data:` 前缀**）→ `git pull --rebase` → push |
 
@@ -196,6 +197,17 @@
     在「权重与广泛个股背离」的日子会给出反向信号（10-30：50.5% vs 45.3%）。维基失败时读
     `config/sp500_symbols.json` 缓存，无缓存才降级 sp100 并**改写标签**（原实现 `SP100_FALLBACK`
     未定义，维基失败会抛 NameError 导致整段广度显示「—」）。
+16. **历史回放（`--date`）的边界**（2026-11-05 新增）：实现方式是**「每个取数出口按 as-of 截断」**，
+    而不是重放当日请求。脚本内全部下游计算都以「序列末点」为当期（`ret_n` 取 `series[-1]`、
+    均线/新高新低取 `closes[-n:]`、分位取 `pts[-1]`、VIX 期限结构比两条序列末点），所以截断后
+    计算自然回到指定日，不需要改任何计算函数——这是唯一不会产生双份逻辑的实现方式。
+    代价是**四类不可重建项**，一律留「—」并写入 `notes`，**不得**用今天的数值回填冒充当日：
+    ① CBOE Put/Call 日度页只有当日读数 → `vol.put_call=null`；
+    ② TreasuryDirect `upcoming` 是实时未来窗口 → 已发生（as-of 之前）的拍卖可能缺失；
+    ③ 事件日历的「市场一致预期」是当日发布值，回放拿到的是当前接口值（可能已被修订）；
+    ④ 财报日历若接口不保留历史，则当日财报缺失。
+    回放模式研判固定落 `rules-v1` 规则版，刻意不写观点性判断——事后写研判必然带入前视信息。
+    另：`--force` **不能**用来补历史日，它只重建「最新交易日」，会把缺的那天覆盖成最新一天的数据。
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
 
@@ -224,8 +236,10 @@
    添加命令（用户级、可回滚）：`reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v WorkBuddy /t REG_SZ /d "D:\Workbuddy\WorkBuddy.exe" /f`；
    删除：`reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v WorkBuddy /f`。
 3. 电源计划：接通电源时设为**从不睡眠**（睡眠期间不触发；唤醒后不补跑）。
-4. 漏跑处理：产品不补跑。次日 07:00 会自动抓**最新交易日**，但被跳过的那一天不会自动补出快照；
-   如需补当日，只能在当天收盘后手动 `--force` 重建（会覆盖当天快照，注意勿在美股盘中执行）。
+4. 漏跑处理：平台不补跑。次日 07:00 自动抓**最新交易日**，被跳过的那几天不会自动补出快照。
+   补历史日（≤30 天）用 `--date YYYYMMDD`（2026-11-05 起，见 §6），**不要**用 `--force` 顶替：
+   `--force` 只重建「最新交易日」，会把缺的那天覆盖成最新一天的数据，造成日期错配。
+   回放不可重建的四类字段见 §5 坑位 16。
 5. 判断是否漏跑：看 `data/dashboard-meta.json` 的 `dates[0]` 是否等于最近一个美股交易日。
 
 ## 6. 手工发布等价命令
@@ -244,10 +258,22 @@ git push origin main
 > 顺序要点（2026-10-23 实测）：脚本刚写完数据时工作区是脏的，**先 `pull --rebase` 会 exit 128 被拒**。
 > 必须先 `add` + `commit` 落盘，再 `pull --rebase`（可把提交 rebase 到远端并行提交之上），最后 push。
 
+补历史日（例：补 2026-11-03）：
+
+```bash
+cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
+"…/python.exe" scripts/fetch_us_market_daily.py --date 20261103
+# 产物写入 snapshots/20261103.json，meta.dates 自动按倒序重排（dates[0] 仍是最新交易日）
+```
+
+回放产物的 `notes` 必含「历史回放（--date …）」一条；`vol.put_call` 为 `null` 属预期，
+**不要**为了「看起来完整」手工补值。
+
 ## 7. 验收清单
 
 - [ ] 快照 JSON 全部核心字段非 null（或为已知「—」项且有 notes 标注）
 - [ ] `breadth.universe_key == "sp500"`；若为 `sp100`，必须确认是降级（notes/日志有 `[warn]`），不得当成全成分股引用
+- [ ] 回放快照：`notes` 含「历史回放」、`snapshot.date` 等于目标交易日（或回退后的交易日）、`vol.put_call` 为 `null`
 - [ ] 本地 `python -m http.server` 预览：charts ≥ 6 渲染、无空白模块、红涨绿跌
 - [ ] 线上 `us-market/data/dashboard-meta.json` latestDate = 美东最近交易日
 - [ ] `data:` 提交 CI（guard-data-publish）success
