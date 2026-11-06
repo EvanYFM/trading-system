@@ -1369,10 +1369,32 @@ def main() -> int:
         "rates": rates_block,
         "calls": None,  # 研判由后续流程补充，前端显示占位
     }
-    # 冲击诊断（跨资产签名）
+    # 冲击诊断（跨资产签名）+ 与上一交易日对比（标注新增/解除触发）
     snapshot["shock"] = build_shock_block(snapshot)
     if snapshot["shock"] is None:
         notes.append("冲击诊断：序列不足，显示「—」")
+    else:
+        try:
+            prev_files = [p for p in sorted(snap_dir.glob("*.json")) if p.stem < date_key]
+            prev_snap = json.loads(prev_files[-1].read_text(encoding="utf-8")) if prev_files else None
+            if prev_snap:
+                prev_shock = prev_snap.get("shock") or build_shock_block(prev_snap)
+                if prev_shock:
+                    prev_map = {(i["group"], i["name"]): i["status"]
+                                for i in prev_shock.get("items", [])}
+                    for it in snapshot["shock"]["items"]:
+                        it["prev_status"] = prev_map.get((it["group"], it["name"]))
+                    newly = [it["name"] for it in snapshot["shock"]["items"]
+                             if it["status"] == "triggered" and it.get("prev_status") != "triggered"]
+                    cleared = [it["name"] for it in snapshot["shock"]["items"]
+                               if it["status"] != "triggered" and it.get("prev_status") == "triggered"]
+                    snapshot["shock"]["delta"] = {
+                        "base_date": prev_snap.get("date"),
+                        "newly_triggered": newly, "cleared": cleared,
+                        "scores_prev": prev_shock.get("scores"),
+                    }
+        except Exception as e:  # noqa: BLE001
+            print(f"  [warn] shock delta: {e}", flush=True)
 
     # 研判兜底：无人值守（如 GitHub Actions）时由规则模板生成，之后可被 LLM 版覆盖
     if args.calls_mode == "fallback" and not snapshot.get("calls"):

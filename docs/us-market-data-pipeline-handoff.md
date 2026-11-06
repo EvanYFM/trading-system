@@ -79,9 +79,11 @@
 - `breadth.{date,universe,covered,adv,dec,flat,adv_ratio,pct_above_20,pct_above_50,pct_above_200,hi_52w,lo_52w,note}`
   - 口径＝S&P500 全成分股（维基列表，约 502 只），8 并发抓 1 年日线；停牌/退市剔除并写入 `covered`
   - **这是完整广度口径**，`structure` 里的 RSP−SPY 仅作相对结构线索，两者不可混用
-- `shock.{scores{recession,panic,structural},totals,verdict{code,label,desc},items[{group,name,value,threshold,status}],breadth_shape,note}`
+- `shock.{scores{recession,panic,structural},totals,verdict{code,label,desc},items[{group,name,value,threshold,status,prev_status}],breadth_shape,delta{base_date,newly_triggered[],cleared[],scores_prev},note}`
   - 三套模板评分：**衰退**（2Y/10Y 5日、WTI 1周、HY OAS、200DMA 广度）、**恐慌**（美元、黄金、VIX/期限、VVIX、SOFR−IORB）、**结构性去AI**（AI 相对、等权相对、非AI、HY OAS）
   - `status ∈ {triggered, near, ok}`；verdict 取「命中率最高且 ≥40%」的模板，否则 unclear
+  - **日变标注**：管线自动与上一交易日对比，写 `prev_status` 与 `delta.newly_triggered/cleared`；
+    页面用「新增/解除」标签+顶部对比行呈现，让每日看报表就能发现升级信号，无需推送（用户 2026-11-06 明确不要提醒）
   - **两套口径不可混用**：`shock.verdict` 是驱动层判断；`structure.regime` 是当日广度形态（`breadth_shape` 字段并列展示）。11-05 即「驱动层结构性去AI + 形态层全面回落」
   - 阈值为启发式（来源：2020 疫情、2023 SVB、2024 套息、2025 解放日、2011 降级对照），**只用于监控升级，不作预测**
 - `inflation.{as_of,latest{be10,real10,nom10,wti,gold,gold_oil,cpi_yoy,cpi_month},series{be10,real10,nom10,wti,gold,gold_oil,spx_idx,gold_oil_idx,cpi_yoy},note,source}`
