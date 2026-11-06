@@ -112,10 +112,12 @@
   - 观察池分组：breadth（RSP/IWM/SPY）· defensive（SCHD/VTV/XLU/XLV/XLP/IXJ）· real_assets（TIP/GSG/PICK）· ai_offense（SMH/SOXX/DRAM/MTUM/SPHB/XLK）
   - **离散度 z≥2 是跟踪池口径（约 55 只），不是全市场成分股**；用于相对比较，不可等同于「155 只标普成分股 >2σ」的官方统计
 - `rates.{curve,curve_1w,curve_1m,curve_1y,spreads{ s2s10,s3m10,inverted },hist_10y,hist_2y,real10,breakeven10,term_premium10,factor_hist{nominal,real,breakeven}}`
-- `calls`：`{cards:[{tag,cls,t,b,e}]×3, sig:{t,b}}`；机器管线产出时恒为 null，由自动化 agent 撰写后经
+- `calls`：`{cards:[{tag,cls,h,t,b,e}]×3, sig:{t,b}}`；机器管线产出时恒为 null，由自动化 agent 撰写后经
   `scripts/apply_us_market_calls.py` 合并（第三方 AI 接手时**必须补这一步**，否则第⑧板块只有占位文案）。
   校验规则：cards 3–4 条、cls ∈ {over,watch,reduce}、每条 b ≥40 字（强制引用快照数字）、sig 双字段齐全。
   主题分配：结构 / 利率 / 流动性 各一条；e 必须写可执行的确认或证伪阈值。
+  `h` 标时间维度，取值限于六个字符串：`1D`、`5D`、`20D`、`1D / 5D`、`5D / 20D`、`20-60D`
+  （脚本按 `ALLOWED_H` 白名单校验，越界报错退出）；每条必须有 h，单日反向不推翻 20–60 日判断。
 
 ## 3b. 广度口径切换（默认 S&P500 全成分股，可选 sp100 加速）
 
@@ -178,7 +180,11 @@
 
 **纪律**：① 三个模板可同时部分命中，取命中率最高者，并保留 `near` 项观察；② 单日跌幅不构成判定依据
 （2026-11-05 标普 −4.36%，但 2Y 仅 −12bp、油价反弹、美元持平、黄金上涨 → 衰退 2/5、恐慌 0/5、结构性 4/4）；
-③ 诊断只回答「当前像什么」，不回答「接下来会怎样」。
+③ 诊断只回答「当前像什么」，不回答「接下来会怎样」；④ **标签可能是「机械残留」**——`verdict` 取命中率最高者，
+当某模板的核心项在当天被解除、只剩旁证项（如「非AI 未同步崩」「HY OAS <3.6%」）时，标签仍会保留，
+却可能与当日事实相反。2026-11-06 实例：AI 链 +3.70% 领涨 3.39pp，`delta.cleared` 已含「AI 链 − 标普」「等权 − 标普」，
+但 structural 仍有 2/4 命中 → `verdict` 标「结构性去AI」。**读法：先看 `delta.cleared/newly_triggered` 与当日实际读数，
+标签只作索引；与 `structure.regime` 分开陈述，都不作为方向判断。**
 
 ## 5. 已知工程坑
 
