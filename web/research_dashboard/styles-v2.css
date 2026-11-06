@@ -1133,8 +1133,38 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 .cta-direction-row b { font-weight: 600; }
 .rollover-note { color: var(--muted); font-style: italic; }
 
-/* 大资金趋势变化（2026-11-06）：四列行 —— 品种 / 5日 / 10日20日 / 家人 */
-.bigmoney-block .sector-item { grid-template-columns: minmax(0, 1fr) 118px 108px 74px; }
-.bigmoney-block .sector-item-name em { display: block; font-style: normal; font-size: 11px; color: var(--muted); }
-.bigmoney-block .bigmoney-long { font-variant-numeric: tabular-nums; font-weight: 500; }
+/* 大资金趋势变化（2026-11-06）：四列行 —— 品种 / 当前窗口 / 其余窗口 / 家人参考
+   标签与数值上下堆叠，避免 inline-flex 把 small 与 strong 挤在同一窄列导致溢出 */
+.bigmoney-block .sector-item {
+  grid-template-columns: minmax(0, 1fr) 96px 104px 62px;
+  align-items: center; gap: 10px; padding: 7px 0;
+}
+.bigmoney-block .sector-item > span:not(.sector-item-name) {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 0;
+  white-space: nowrap; justify-self: stretch;
+}
+.bigmoney-block .sector-item > span small { color: var(--muted); font-size: 9.5px; line-height: 1.4; }
+.bigmoney-block .sector-item > span strong { font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.bigmoney-block .sector-item-name em { display: block; font-style: normal; font-size: 10.5px; color: var(--muted); }
 .bigmoney-block .sector-note { margin: 10px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+.bm-tabs { display: inline-flex; gap: 2px; margin: 0 10px 0 0; }
+.bm-tabs button {
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font-size: 11.5px; padding: 2px 9px; cursor: pointer;
+}
+.bm-tabs button.is-active { border-color: var(--ink); color: var(--ink); font-weight: 700; background: var(--paper-soft); }
+@media (max-width: 820px) {
+  .bigmoney-block .sector-item { grid-template-columns: minmax(0, 1fr) 84px 88px; }
+  .bigmoney-block .sector-item > span:nth-child(4) { display: none; }
+}
+
+/* CTA 主标签 / 家人参考标签（2026-11-06：CTA 提主位，家人降为参考）
+   依据：5 日远期收益回测中家人反向超额 +0.01%（2505 样本，胜率 50.1%），
+   CTA 强多 +0.61%、强空 −0.89% 是唯一有明显区分度的分组。 */
+.tag.tag-cta { font-weight: 700; }
+.tag.tag-cta.is-bull-strong { color: #fff; background: var(--up); border-color: var(--up); }
+.tag.tag-cta.is-bull { color: var(--up); border-color: var(--up); background: var(--up-soft); }
+.tag.tag-cta.is-bear-strong { color: #fff; background: var(--down); border-color: var(--down); }
+.tag.tag-cta.is-bear { color: var(--down); border-color: var(--down); background: var(--down-soft); }
+.tag.tag-cta.is-flat { color: var(--gray); }
+.tag.tag-ref { color: var(--muted); border-style: dashed; font-weight: 400; opacity: .75; }

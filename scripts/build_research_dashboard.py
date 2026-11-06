@@ -963,9 +963,11 @@ BIG_MONEY_EXCLUDE = ("股指", "国债")
 # 连续性判据（2026-11-06 实测后确定）：
 # 真实数据里连续 5 个交易日同号的品种为 0（最长仅 4 天）——日度符号本来就频繁翻转，
 # 「严格连续」会让板块永远为空。改用同向占比：|ΣN日| / Σ|日|，
-# 1 表示天天同向，0 表示来回完全抵消。>=0.6 视为方向持续，再要求净额 >=0.3 亿
-# 以剔除金额过小、结论不稳的品种。
-BIG_MONEY_CONSISTENCY_MIN = 0.6
+# 1 表示天天同向，0 表示来回完全抵消。再要求 |N日净额| >= 0.3 亿以剔除金额过小的品种。
+# 阈值 0.4 的依据：0.6 对长窗口过严（实测 20 日仅 1~2 个品种达标，榜单凑不满五个），
+# 0.4 是唯一能让 5/10/20 三个窗口各自都有 >=5 个候选的统一门槛
+# （实测 5日 12/16、10日 11/10、20日 5/6）。三窗口共用同一门槛才可比。
+BIG_MONEY_CONSISTENCY_MIN = 0.4
 BIG_MONEY_AMOUNT_MIN = 0.3
 
 
@@ -1022,12 +1024,13 @@ def build_big_money_trend(history: list[dict]) -> dict[str, object]:
     rows: list[dict[str, object]] = []
     for symbol, values in per_symbol.items():
         net5, consistency5 = window_stats(values, 5)
-        if net5 is None or consistency5 is None:
+        if net5 is None:
             continue
-        if consistency5 < BIG_MONEY_CONSISTENCY_MIN or abs(net5) < BIG_MONEY_AMOUNT_MIN:
-            continue
+        # 注意：这里**不能**用 5 日门槛过滤 row。
+        # 各窗口独立排名，5 日噪声大但 20 日趋势清晰的品种必须能进 20 日榜；
+        # 早期版本在此处按 5 日门槛过滤，导致 20 日榜只剩 5 日合格者的子集。
         direction = sign(net5)
-        if direction == 0:
+        if direction == 0 and not any(window_stats(values, window)[0] for window in BIG_MONEY_WINDOWS):
             continue
         streak = 0
         for value in reversed(values):
@@ -1056,14 +1059,33 @@ def build_big_money_trend(history: list[dict]) -> dict[str, object]:
             "family": family,
         })
 
-    def rank(entries: list[dict[str, object]]) -> list[dict[str, object]]:
-        return sorted(entries, key=lambda row: abs(float(row["net5"])), reverse=True)[:5]
+    # 分窗口排名：5/10/20 日的榜单必然不同，合成一张表会漏掉只在长窗口上榜的品种
+    # （2026-11-06 用户指出）。因此按窗口各出一份 Top5，由前端切换展示。
+    windows: dict[str, dict[str, list[dict[str, object]]]] = {}
+    for window in BIG_MONEY_WINDOWS:
+        entries = []
+        for row in rows:
+            net = row.get(f"net{window}")
+            consistency = row.get(f"consistency{window}")
+            if net is None or consistency is None:
+                continue
+            if consistency < BIG_MONEY_CONSISTENCY_MIN or abs(net) < BIG_MONEY_AMOUNT_MIN:
+                continue
+            # 方向必须按各自窗口判定：5 日净流入、20 日净流出的品种是真实存在的，
+            # 沿用 5 日方向会让负值混进流入榜（2026-11-06 实测踩到：EB −5.7 亿
+            # 被列进 10 日流入）。
+            entries.append({**row, "windowDirection": "流入" if float(net) > 0 else "流出"})
+        pick = lambda direction: sorted(  # noqa: E731
+            [row for row in entries if row["windowDirection"] == direction],
+            key=lambda row: abs(float(row[f"net{window}"])),
+            reverse=True,
+        )[:5]
+        windows[str(window)] = {"inflow": pick("流入"), "outflow": pick("流出")}
 
     return {
         "asOf": str(latest.get("date") or ""),
-        "inflow": rank([row for row in rows if row["direction"] == "流入"]),
-        "outflow": rank([row for row in rows if row["direction"] == "流出"]),
-        "note": f"同向占比≥{BIG_MONEY_CONSISTENCY_MIN} 且 |5日净额|≥{BIG_MONEY_AMOUNT_MIN} 亿；按 5 日净额排序",
+        "windows": windows,
+        "note": f"同向占比≥{BIG_MONEY_CONSISTENCY_MIN} 且 |N日净额|≥{BIG_MONEY_AMOUNT_MIN} 亿；各窗口按自身净额排序",
     }
 
 
