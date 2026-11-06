@@ -958,9 +958,119 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     }
 
 
+BIG_MONEY_WINDOWS = (5, 10, 20)
+BIG_MONEY_EXCLUDE = ("股指", "国债")
+# 连续性判据（2026-11-06 实测后确定）：
+# 真实数据里连续 5 个交易日同号的品种为 0（最长仅 4 天）——日度符号本来就频繁翻转，
+# 「严格连续」会让板块永远为空。改用同向占比：|ΣN日| / Σ|日|，
+# 1 表示天天同向，0 表示来回完全抵消。>=0.6 视为方向持续，再要求净额 >=0.3 亿
+# 以剔除金额过小、结论不稳的品种。
+BIG_MONEY_CONSISTENCY_MIN = 0.6
+BIG_MONEY_AMOUNT_MIN = 0.3
+
+
+def build_big_money_trend(history: list[dict]) -> dict[str, object]:
+    """内资+外资的资金趋势，以及家人席位是否构成反向。
+
+    口径（2026-11-06 用户定）：
+    - 只统计内资与外资席位（groups.domestic + groups.foreign），家人不计入大资金。
+    - 持续性用「同向占比」而非严格连续天数：日度净额符号本就频繁翻转，
+      严格连续在真实数据下筛不出任何品种（实测 0/64）。同向占比能表达
+      「资金是否持续朝一个方向走」，且不会因单日反复而归零。
+    - 5/10/20 日同时给出净额与同向占比，便于看趋势是否在收敛或延长。
+    - 家人反向：家人存量净持仓与大资金存量净持仓方向相反即标「反向」。
+      只看方向，不看金额——家人金额量级与大资金不可比。
+    """
+    empty = {"asOf": "", "inflow": [], "outflow": [], "note": ""}
+    if not history:
+        return empty
+    latest = history[-1]
+    per_symbol: dict[str, list[float]] = {}
+    meta: dict[str, dict[str, object]] = {}
+    for snapshot in history:
+        for item in snapshot.get("instruments", []):
+            sector = str(item.get("sector") or "")
+            if any(word in sector for word in BIG_MONEY_EXCLUDE):
+                continue
+            groups = item.get("groups") or {}
+            domestic = groups.get("domestic") or {}
+            foreign = groups.get("foreign") or {}
+            family = groups.get("family") or {}
+            combined = float(domestic.get("amount") or 0) + float(foreign.get("amount") or 0)
+            per_symbol.setdefault(str(item["symbol"]), []).append(combined)
+            meta[str(item["symbol"])] = {
+                "variety": str(item.get("variety") or item["symbol"]),
+                "sector": sector,
+                "bigNet": float(domestic.get("netPosition") or 0) + float(foreign.get("netPosition") or 0),
+                "familyNet": float(family.get("netPosition") or 0),
+                # 当日距离最新日的全序列长度在最后统一算 streak 时使用
+            }
+
+    def sign(value: float) -> int:
+        return 1 if value > 0 else -1 if value < 0 else 0
+
+    def window_stats(values: list[float], size: int) -> tuple[float | None, float | None]:
+        if len(values) < size:
+            return None, None
+        segment = values[-size:]
+        denominator = sum(abs(value) for value in segment)
+        if not denominator:
+            return None, None
+        total = sum(segment)
+        return round(total / 1e8, 2), round(abs(total) / denominator, 2)
+
+    rows: list[dict[str, object]] = []
+    for symbol, values in per_symbol.items():
+        net5, consistency5 = window_stats(values, 5)
+        if net5 is None or consistency5 is None:
+            continue
+        if consistency5 < BIG_MONEY_CONSISTENCY_MIN or abs(net5) < BIG_MONEY_AMOUNT_MIN:
+            continue
+        direction = sign(net5)
+        if direction == 0:
+            continue
+        streak = 0
+        for value in reversed(values):
+            if sign(value) != direction:
+                break
+            streak += 1
+        info = meta.get(symbol, {})
+        big_net = float(info.get("bigNet") or 0)
+        family_net = float(info.get("familyNet") or 0)
+        if sign(family_net) == 0:
+            family = "无方向"
+        elif sign(big_net) and sign(family_net) == -sign(big_net):
+            family = "反向"
+        else:
+            family = "同向"
+        net10, consistency10 = window_stats(values, 10)
+        net20, consistency20 = window_stats(values, 20)
+        rows.append({
+            "symbol": symbol,
+            "variety": info.get("variety", symbol),
+            "sector": info.get("sector", ""),
+            "direction": "流入" if direction > 0 else "流出",
+            "net5": net5, "net10": net10, "net20": net20,
+            "consistency5": consistency5, "consistency10": consistency10, "consistency20": consistency20,
+            "streak": streak,
+            "family": family,
+        })
+
+    def rank(entries: list[dict[str, object]]) -> list[dict[str, object]]:
+        return sorted(entries, key=lambda row: abs(float(row["net5"])), reverse=True)[:5]
+
+    return {
+        "asOf": str(latest.get("date") or ""),
+        "inflow": rank([row for row in rows if row["direction"] == "流入"]),
+        "outflow": rank([row for row in rows if row["direction"] == "流出"]),
+        "note": f"同向占比≥{BIG_MONEY_CONSISTENCY_MIN} 且 |5日净额|≥{BIG_MONEY_AMOUNT_MIN} 亿；按 5 日净额排序",
+    }
+
+
 def finalize_cta_snapshot(snapshot: dict, history: list[dict], path: Path) -> None:
     date = snapshot['date']
     snapshot['cta'] = build_cta_rows(history, load_loss_rows(date), load_option_rows(date))
+    snapshot['bigMoneyTrend'] = build_big_money_trend(history)
     apply_focus_scores(snapshot, load_observations())
     # Do not touch the valid snapshot until all score and baseline checks have passed.
     temporary = path.with_suffix('.json.tmp')
