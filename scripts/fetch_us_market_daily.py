@@ -742,6 +742,93 @@ def build_inflation_block() -> dict | None:
         "source": "FRED T10YIE/DFII10/DGS10/CPIAUCSL · Yahoo CL=F/GC=F/^GSPC（周频抽样，CPI 为同比）",
     }
 
+def build_shock_block(snap: dict) -> dict | None:
+    """冲击诊断：用跨资产签名区分「衰退交易 / 恐慌交易 / 结构性去AI」。
+    评分是启发式阈值（来自历史冲击对照 + 理论方向），用于每日监控，不作预测。"""
+    try:
+        S = snap.get("structure") or {}
+        L = snap.get("liquidity") or {}
+        B = snap.get("breadth") or {}
+        I = snap.get("inflation") or {}
+        R = snap.get("rates") or {}
+        ix, ai, nonai = S.get("index") or {}, S.get("ai_chain") or {}, S.get("non_ai") or {}
+        v, cr, bal = L.get("vol") or {}, L.get("credit") or {}, L.get("balances") or {}
+        series = I.get("series") or {}
+        dgs2 = fred_series("DGS2", 12)
+        dgs10 = fred_series("DGS10", 12)
+        b2 = round((dgs2[-1][1] - dgs2[-6][1]) * 100, 0) if len(dgs2) > 6 else None
+        b10 = round((dgs10[-1][1] - dgs10[-6][1]) * 100, 0) if len(dgs10) > 6 else None
+        wti = [x[1] for x in (series.get("wti") or [])][-2:]
+        gold = [x[1] for x in (series.get("gold") or [])][-2:]
+        wti_1w = round((wti[-1] / wti[-2] - 1) * 100, 1) if len(wti) == 2 else None
+        gold_1w = round((gold[-1] / gold[-2] - 1) * 100, 1) if len(gold) == 2 else None
+        ai5 = round(ai.get("basket_d1") or 0, 2)  # 单日；5 日由历史快照另算，这里用单日与相对值
+        items = []
+
+        def add(group, name, value, threshold, ok, near):
+            items.append({"group": group, "name": name, "value": value,
+                          "threshold": threshold,
+                          "status": "triggered" if ok else ("near" if near else "ok")})
+
+        # 衰退交易（需要利率、商品、信用同时确认）
+        add("recession", "2Y 5日变动", f"{b2:+.0f}bp" if b2 is not None else "—", "≤ −20bp", b2 is not None and b2 <= -20, b2 is not None and b2 <= -12)
+        add("recession", "10Y 5日变动", f"{b10:+.0f}bp" if b10 is not None else "—", "≤ −15bp", b10 is not None and b10 <= -15, b10 is not None and b10 <= -8)
+        add("recession", "WTI 近1周", f"{wti_1w:+.1f}%" if wti_1w is not None else "—", "≤ −8%", wti_1w is not None and wti_1w <= -8, wti_1w is not None and wti_1w <= -4)
+        add("recession", "HY OAS", f"{cr.get('hy_oas')}%（20日 {cr.get('hy_oas_chg20'):+.0f}bp）" if cr.get("hy_oas") is not None else "—",
+            "≥3.8% 或 20日 +50bp",
+            (cr.get("hy_oas") or 0) >= 3.8 or (cr.get("hy_oas_chg20") or 0) >= 50,
+            (cr.get("hy_oas") or 0) >= 3.6 or (cr.get("hy_oas_chg20") or 0) >= 30)
+        add("recession", "200日均线上方", f"{B.get('pct_above_200')}%" if B.get("pct_above_200") is not None else "—", "<45%",
+            (B.get("pct_above_200") or 100) < 45, (B.get("pct_above_200") or 100) < 52)
+
+        # 恐慌 / 流动性冲击
+        dxy = next((c.get("d1") for c in (snap.get("market", {}).get("cross") or []) if c.get("key") == "DXY"), None)
+        goldd1 = next((c.get("d1") for c in (snap.get("market", {}).get("cross") or []) if c.get("key") == "GOLD"), None)
+        add("panic", "美元指数当日", f"{dxy:+.2f}%" if dxy is not None else "—", "≥ +1.0%", dxy is not None and dxy >= 1.0, dxy is not None and dxy >= 0.6)
+        add("panic", "黄金当日", f"{goldd1:+.2f}%" if goldd1 is not None else "—", "≤ −2%（被迫平仓）", goldd1 is not None and goldd1 <= -2, goldd1 is not None and goldd1 <= -1)
+        add("panic", "VIX / 期限", f"{v.get('vix'):.2f} / {v.get('term'):+.2f}" if v.get("vix") is not None and v.get("term") is not None else "—",
+            "VIX≥32 且 term≥+3", (v.get("vix") or 0) >= 32 and (v.get("term") or 0) >= 3,
+            (v.get("vix") or 0) >= 28 and (v.get("term") or 0) >= 2)
+        add("panic", "VVIX", f"{v.get('vvix')}" if v.get("vvix") is not None else "—", "≥140",
+            (v.get("vvix") or 0) >= 140, (v.get("vvix") or 0) >= 125)
+        add("panic", "SOFR−IORB", f"{(L.get('funding') or {}).get('sofr_iorb_bp')}bp", "≥ +10bp",
+            ((L.get("funding") or {}).get("sofr_iorb_bp") or 0) >= 10,
+            ((L.get("funding") or {}).get("sofr_iorb_bp") or 0) >= 6)
+
+        # 结构性去AI
+        ai_rel = ai.get("vs_spx_d1")
+        add("structural", "AI 链 − 标普", f"{ai_rel:+.2f}pp" if ai_rel is not None else "—", "≤ −3pp",
+            ai_rel is not None and ai_rel <= -3, ai_rel is not None and ai_rel <= -2)
+        add("structural", "等权 − 标普", f"{(ix.get('spread') or 0):+.2f}pp", "≥ +1pp",
+            (ix.get("spread") or 0) >= 1, (ix.get("spread") or 0) >= 0.5)
+        add("structural", "非AI 链当日", f"{(nonai.get('basket_d1') or 0):+.2f}%", "≥ −3%（未同步崩）",
+            (nonai.get("basket_d1") or -9) >= -3, (nonai.get("basket_d1") or -9) >= -4)
+        add("structural", "HY OAS", f"{cr.get('hy_oas')}%", "<3.6%（信用未确认）",
+            (cr.get("hy_oas") or 9) < 3.6, (cr.get("hy_oas") or 9) < 3.8)
+
+        score = {"recession": 0, "panic": 0, "structural": 0}
+        for it in items:
+            if it["status"] == "triggered":
+                score[it["group"]] += 1
+        total = {"recession": 5, "panic": 5, "structural": 4}
+        best = max(score, key=lambda k: score[k] / total[k])
+        ratio = score[best] / total[best]
+        if ratio < 0.4:
+            verdict = {"code": "unclear", "label": "无明确冲击", "desc": "三类模板均未获得多数确认"}
+        elif best == "recession":
+            verdict = {"code": "recession", "label": "衰退交易（多数确认）", "desc": "利率、商品与信用同向确认需求转弱"}
+        elif best == "panic":
+            verdict = {"code": "panic", "label": "恐慌/流动性冲击（多数确认）", "desc": "美元、黄金与资金价格出现被迫平仓特征"}
+        else:
+            verdict = {"code": "structural", "label": "结构性去AI（多数确认）", "desc": "跌幅集中于 AI/权重，信用与利率未确认衰退"}
+        regime = (snap.get("structure") or {}).get("regime") or {}
+        return {"scores": score, "totals": total, "verdict": verdict, "items": items,
+                "breadth_shape": regime.get("label"),
+                "note": "评分为启发式阈值，仅用于每日监控与升级判断，不构成预测；阈值来自历史冲击对照（2020 疫情、2023 SVB、2024 套息、2025 解放日、2011 降级）。"}
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] shock: {e}", flush=True)
+        return None
+
 def rules_calls(snap: dict) -> dict:
     """规则版研判兜底：不依赖任何模型，仅用快照数字拼装，供 Actions 无人值守时使用。
     自动化 agent 之后会用 LLM 版覆盖（apply_us_market_calls.py），前端按 generated_by 标注。"""
@@ -1282,6 +1369,11 @@ def main() -> int:
         "rates": rates_block,
         "calls": None,  # 研判由后续流程补充，前端显示占位
     }
+    # 冲击诊断（跨资产签名）
+    snapshot["shock"] = build_shock_block(snapshot)
+    if snapshot["shock"] is None:
+        notes.append("冲击诊断：序列不足，显示「—」")
+
     # 研判兜底：无人值守（如 GitHub Actions）时由规则模板生成，之后可被 LLM 版覆盖
     if args.calls_mode == "fallback" and not snapshot.get("calls"):
         try:
