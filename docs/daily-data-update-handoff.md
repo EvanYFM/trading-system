@@ -252,12 +252,15 @@ tdx 时期修复的两个 bug 依然有效：① 交割月判定用 (年,月) �
 本地新浪 `sina_quhe` 行情链路同步退役，行情改由繁微 Fiona 提供——与席位同源、单源一致，
 且一次快照覆盖全部品种。**替代关系**：build 行情优先级 `fiona > tdx > sina_quhe > eastmoney`。
 
-### 调用与产物（约 13 次/天）
+### 调用与产物（约 59 次/天）
 - `get_futures_snapshot_quotes`（无参，1 次）→ 87 品种活跃合约 + 当日行情
   （开高低收/成交量额/结算价/前结算价/涨跌额/涨跌幅/持仓量）
-- `get_futures_dominant_quotes`（`symbol` 最多 5 个/次，`frequency=1d`，回看 55 天，12 次）
+- `get_futures_dominant_quotes`（`symbol` 每次仅 1 个，`frequency=1d`，回看 55 天，58 次）
   → 主力收盘价与持仓量序列，用于计算 `return_10d/20d/30d/monthly_return` 与 `open_interest_change`
   （这两组列此前因 tdx_kline 未接而长期为空，现已恢复）
+  > 2026-11-09 接口契约变更：删除 `limit` 参数、`symbol` 单次上限由 5 个降为 1 个。
+  > 传入 `limit` 会触发 pydantic 校验错误，返回体只有 `content` 无 `structuredContent`，
+  > 客户端据此报「缺少 structuredContent」，将导致 58/58 品种区间涨幅全空。
 - 新增 `scripts/fetch_fiona_market_quotes.py`
   → `data/fiona_main_quotes_<date>.csv`（与 tdx/sina 行情同 schema）
   → `data/ths_main_quotes_<date>.csv`（marketFlow 行，含区间涨幅/日增仓）
