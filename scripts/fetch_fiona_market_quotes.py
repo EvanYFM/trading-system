@@ -4,11 +4,13 @@
 数据源：`futures_market_data` MCP（streamable HTTP，公开免鉴权）
     https://track.finoview.com.cn/fiona/mcp/futures_market_data
 
-调用构成（约 14 次/天）：
+调用构成（约 59 次/天）：
 1. `get_futures_snapshot_quotes`（无参，1 次）→ 87 品种的活跃合约 + 当日行情快照
    字段：开盘价/收盘价/最高价/最低价/成交量/成交额/结算价/前结算价/涨跌额/涨跌幅/持仓量
-2. `get_futures_dominant_quotes`（symbol 最多 5 个/次，日线）→ 主力收盘价序列
-   用于计算 return_10d/20d/30d/monthly_return 与持仓量日变化（约 13 次）
+2. `get_futures_dominant_quotes`（symbol 每次 1 个，日线）→ 主力收盘价序列
+   用于计算 return_10d/20d/30d/monthly_return 与持仓量日变化（约 58 次）
+   注：接口自 2026-11-09 起单次仅接受 1 个品种且已移除 limit 参数，
+       多品种与 limit 都会返回无 structuredContent 的校验错误。
 
 输出（列与既有 CSV 完全兼容，下游零改动）：
     data/fiona_main_quotes_<date>.csv   —— 与 sina_quhe_main_quotes 同 schema
@@ -41,9 +43,8 @@ MCP_URL = os.environ.get(
     "FIONA_MCP_URL",
     "https://track.finoview.com.cn/fiona/mcp/futures_market_data",
 )
-SYMBOLS_PER_SERIES_CALL = 5   # 接口硬上限
+SYMBOLS_PER_SERIES_CALL = 1   # 接口硬上限（2026-11-09 起单次仅支持 1 个品种）
 SERIES_LOOKBACK_DAYS = 55     # 覆盖 30 个交易日 + 当月首日
-ROW_LIMIT = 500
 
 # 席位/品种口径唯一来源：config/seat_universe.yaml。
 # 本链路排除名单语义（SC/EC 必须保留、席位链路须排除）详见 yaml 注释。
@@ -221,7 +222,7 @@ def fetch_series(symbols: list[str], start: str, end: str) -> tuple[
         try:
             block = mcp_call("get_futures_dominant_quotes", {
                 "start_date": start, "end_date": end,
-                "symbol": ",".join(batch), "frequency": "1d", "limit": ROW_LIMIT,
+                "symbol": ",".join(batch), "frequency": "1d",
             })
         except RuntimeError as exc:
             print(f"  [warn] 序列批次 {index}/{len(batches)} 失败: {str(exc)[:110]}")
