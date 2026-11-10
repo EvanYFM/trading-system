@@ -41,7 +41,9 @@ try {
    2026-11-06 踩到：构建脚本在「快照已存在」处提前退出，assets 未复制，
    冒烟拿 11:32 的旧 app.js 跑，反复「通过」而线上仍在报错。 */
 const webDir = path.resolve(dir, "..", "..", "web", "research_dashboard");
-if (fs.existsSync(webDir)) {
+/* 仅在测试仓库自己的构建产物时做同步检查；对线上下载的副本无意义 */
+const isLocalBuild = dir.replaceAll("\\", "/").includes("/output/research_dashboard");
+if (isLocalBuild && fs.existsSync(webDir)) {
   /* 只比较构建原样复制的文件。index.html 的 ?v= 缓存戳会被构建重写，
      属预期差异，不能直接比。app.js 未同步 = 测的是旧代码，必须拦下。 */
   const stale = ["app.js", "styles-v2.css"].filter((name) => {
