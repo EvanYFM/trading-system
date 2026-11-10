@@ -78,7 +78,7 @@ CROSS = [
 ]
 # 流动性/风险偏好模块所需 ETF 与指数
 LIQ_TICKERS = ["SPHB", "SPLV", "XLY", "XLP", "XLK", "HYG", "IEF", "RSP", "SPY",
-               "^VIX3M", "^MOVE", "HG=F", "JPY=X"]  # HG=铜, JPY=X 即 USD/JPY
+               "^VIX3M", "^MOVE", "HG=F", "JPY=X", "CNY=X"]  # HG=铜, JPY=X 即 USD/JPY, CNY=X 即 USD/CNY
 RISK_RATIOS = [  # (分子, 分母, 键, 中文名, 含义) —— 只看比值变化，绝对水平无统一经济含义
     ("SPHB", "SPLV", "highbeta", "高β / 低波", "比值上行 = 风险偏好抬升"),
     ("XLY", "XLP", "discretionary", "可选消费 / 必需消费", "比值上行 = 消费端偏进攻"),
@@ -1080,6 +1080,7 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     # 跨资产确认：铜金比（增长 vs 避险）、USD/JPY（套息压力）
     cg = ratio_series(mkt.get("HG=F", []), mkt.get("GC=F", []))
     jpy = mkt.get("JPY=X", [])
+    cny = mkt.get("CNY=X", [])
     cross_asset = [
         {"key": "copper_gold", "name": "铜金比（×1000）", "meaning": "上行=增长/再通胀，下行=避险",
          "value": round(cg[-1][1] * 1000, 2) if cg else None,
@@ -1090,6 +1091,12 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
          "value": round(jpy[-1][1], 2) if jpy else None,
          "d5": ret_n(jpy, 5), "d20": ret_n(jpy, 20),
          "spark": [round(v, 2) for _, v in jpy[-20:]] if jpy else []},
+        # 中国风险偏好代理：数值下行=人民币走强；仅作情绪温度，不是流动性指标（见 handoff §4d）
+        {"key": "usdcny", "name": "USD/CNY", "dp": 4, "invert": True,
+         "meaning": "上行=人民币走弱/中国风险偏好降温（非流动性指标）",
+         "value": round(cny[-1][1], 4) if cny else None,
+         "d5": ret_n(cny, 5), "d20": ret_n(cny, 20),
+         "spark": [round(v, 4) for _, v in cny[-20:]] if cny else []},
     ]
 
     return {

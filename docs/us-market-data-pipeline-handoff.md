@@ -55,7 +55,7 @@
 | 波动：VIX / VIX3M / MOVE | Yahoo `^VIX` `^MOVE`；FRED `VXVCLS` | 同上 | 失败 → 「—」 |
 | 尾部风险：SKEW / VVIX | CBOE 全史 CSV（`cdn.cboe.com/.../SKEW_History.csv`、`VVIX_History.csv`，307 跳转，urllib 自动跟随） | 无需 | 失败 → 「—」 |
 | 期权情绪：Put/Call | CBOE 每日统计页内嵌 JSON（SSR HTML，正则抓取 TOTAL/INDEX/EQUITY） | 无需 | 页面改版 → 返回 None → 「—」并写 notes |
-| 跨资产：铜金比 / USD/JPY | Yahoo `HG=F` ÷ `GC=F`；`JPY=X`（即 USD/JPY） | 无需 | 失败 → 「—」 |
+| 跨资产：铜金比 / USD/JPY / USDCNY | Yahoo `HG=F` ÷ `GC=F`；`JPY=X`；`CNY=X`（即 USD/CNY，`dp=4`、`invert=true`） | 无需 | 失败 → 「—」 |
 | 真实广度：S&P500 成分股日线 | Wikipedia `List_of_S%26P_500_companies`（wikitext，`{{NyseSymbol\\|X}}`/`{{NasdaqSymbol\\|X}}`）+ Yahoo 批量（8 并发，约 80s） | 无需 | 列表失败先读 `config/sp500_symbols.json` 缓存（上次成功抓取）；**无缓存才**回退 S&P100 近似并同步改写 `universe_label/universe_key`；个股失败剔除并记录 covered |
 | 估值：标普500 滚动 PE | multpl.com `s-p-500-pe-ratio/table/by-month`（HTML 表格） | 无需 | 失败 → 「—」 |
 | 通胀预期 / 实际利率 | FRED `T10YIE` / `DFII10` / `DGS10`（日频，取 1500 条≈5.8 年） | FRED key | 失败 → 该图空白 |
@@ -181,6 +181,16 @@
     一律取 `rates.real10` / `rates.breakeven10`（财政部当日曲线，与 `rates.curve.date`、指数同日，三项可闭合）；
     `inflation.latest` 是 FRED 口径、按三者共同日期对齐（`rates_as_of`），通常比快照晚一个交易日，
     只用于描述序列方向与水平，**不得**与 `rates.*` 混用或相互校验。两套数同时出现在一段话里即视为错误引用。
+
+## 4d. 中国变量口径（2026-11-10 决策：只加 USDCNY，不加 PBOC 流动性）
+
+实测日收益相关性（Yahoo 2 年 / 近 6 个月）：SPX vs 铜 **+0.29 / +0.53**；SPX vs USDCNY −0.03 / −0.17；
+SPX vs 恒生 +0.06 / −0.04。结论：**中国流动性对美股日频传导不可测**，不设 PBOC 面板。
+
+- 页面上只保留 `liquidity.cross_asset` 的 `usdcny`（USD/CNY），定位是「中国风险偏好温度」，**不是流动性指标**。
+- 方向语义：USD/CNY 上行 = 人民币走弱 = 风险偏好降温；因此该卡片 `invert: true`，状态 chip 取反。
+- 唯一有解释力的桥梁是商品（铜），已在铜金比与金油比中体现；若要做「中国信用脉冲」，走代理侧月度快照
+  （Tushare `sf_month` / Wind），不进 07:00 日更管线。
 
 ## 4c. 冲击诊断口径（2026-11-06 新增）
 
