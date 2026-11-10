@@ -273,7 +273,8 @@ REGIME_LABELS = {
 }
 
 def classify_regime(spx_d1: float | None, rsp_d1: float | None, spread: float | None,
-                    ai_vs_spx: float | None, sector_up: int | None) -> dict:
+                    ai_vs_spx: float | None, sector_up: int | None,
+                    adv_ratio: float | None = None) -> dict:
     """结构判别（纯函数，便于自检）。
 
     2026-11-02 修正：原实现用 `spread > 0.2` 单独触发 structural-deai，把「等权相对抗跌
@@ -287,6 +288,13 @@ def classify_regime(spx_d1: float | None, rsp_d1: float | None, spread: float | 
     `spread` 仅在 rsp_d1 与 spy_d1 均非空时才计算（见 build_structure），
     故 `(rsp_d1 or 0) > 0` 不会把「缺数据」误当「下跌」——缺数据时 spread 为 None，
     已在函数入口返回 unknown。
+
+    2026-11-10 修正（上行分支以广度裁决）：原实现的 `narrow-rally` 是 `spread ≤ 0.2` 的
+    **兜底分支**，于是 2026-11-09 的 SPX +2.35 / RSP +2.27（spread −0.10，纯噪声）被判
+    「窄幅抱团上涨」，而其 desc 写「少数权重股拉动」——当日全成分股 84.3% 上涨、11/11 板块
+    上涨，desc 与事实相反。现改为：`adv_ratio ≥ 60%` 直接判 `broad-riskon`（多数个股在涨就是
+    扩散）；`adv_ratio < 45%` 且价差未显著为正判 `narrow-rally`（少数个股拉动）；45–60% 的
+    模糊带仍用价差仲裁。`adv_ratio` 缺失（如无成分股数据）时退回原价差规则，保持向后兼容。
     """
     if spx_d1 is None or spread is None:
         return {"code": "unknown", "label": "数据不足", "desc": ""}
@@ -299,6 +307,12 @@ def classify_regime(spx_d1: float | None, rsp_d1: float | None, spread: float | 
             code = "mixed-pullback"
         else:
             code = "broad-riskoff"
+    elif adv_ratio is not None and adv_ratio >= 60 and (rsp_d1 is None or rsp_d1 > 0):
+        # 广度裁决（2026-11-10）：多数个股上涨即「上涨扩散」，不因价差落在 ±0.2pp 噪声区而翻成抱团
+        code = "broad-riskon"
+    elif adv_ratio is not None and adv_ratio < 45 and not (spread > 0.2 and (rsp_d1 or 0) > 0):
+        # 少数个股上涨且价差未显著为正 → 抱团；若价差显著为正（等权领涨）仍算扩散
+        code = "narrow-rally"
     elif spread > 0.2 and (rsp_d1 or 0) > 0:
         # 对称收紧（2026-11-02 二次修正）：broad-riskon 的 desc 是「指数与宽度同涨」，
         # 与 structural-deai 一样必须要求等权**实际上涨**。原实现只看 spread>0.2，
@@ -310,9 +324,12 @@ def classify_regime(spx_d1: float | None, rsp_d1: float | None, spread: float | 
     label, desc = REGIME_LABELS[code]
     return {"code": code, "label": label, "desc": desc}
 
-def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
+def build_structure(series: dict[str, list[tuple[str, float]]],
+                    adv_ratio: float | None = None) -> dict:
     """结构判别：指数层 vs 宽度层，回答「全面避险」还是「结构性去AI」。
-    口径：RSP−SPY 当日差 = 宽度；AI 链等权 vs 非AI 8行业等权；z≥2 个股数（跟踪池口径）。"""
+    口径：RSP−SPY 当日差 = 宽度；AI 链等权 vs 非AI 8行业等权；z≥2 个股数（跟踪池口径）。
+    `adv_ratio` 为全成分股上涨占比，仅在 regime 上行分支做参与度裁决（见 classify_regime）；
+    缺失时退回纯价差规则。调用方必须在 build_breadth 之后调用本函数。"""
     spx = series.get("^GSPC", [])
     spx_d1 = ret_n(spx, 1)
     rsp_d1 = ret_n(series.get("RSP", []), 1)
@@ -355,8 +372,9 @@ def build_structure(series: dict[str, list[tuple[str, float]]]) -> dict:
                     if (ret_n(series.get(s, []), 1) or 0) > 0)
     ai_vs_spx = round(ai_d1 - spx_d1, 2) if (ai_d1 is not None and spx_d1 is not None) else None
 
-    # 判定顺序与阈值见 classify_regime()；RSP/SPY 只是「相对结构」线索，不等于市场广度
-    regime = classify_regime(spx_d1, rsp_d1, spread, ai_vs_spx, sector_up)
+    # 判定顺序与阈值见 classify_regime()；RSP/SPY 只是「相对结构」线索，不等于市场广度，
+    # 故上行分支的参与度由 adv_ratio（全成分股口径）裁决，见 2026-11-10 修正
+    regime = classify_regime(spx_d1, rsp_d1, spread, ai_vs_spx, sector_up, adv_ratio)
 
     watch = []
     for gkey, (gname, members) in WATCHLIST.items():
@@ -682,6 +700,22 @@ def _weekly(series: list[tuple[str, float]], max_points: int = 300) -> list[list
     out = [[d, round(v, 4)] for _, (d, v) in sorted(by_week.items())]
     return out[-max_points:]
 
+def align_rate_triplet(be: list[tuple[str, float]], real: list[tuple[str, float]],
+                       nom: list[tuple[str, float]]) -> tuple[str | None, dict]:
+    """把名义/实际/盈亏平衡三个 10Y 序列对齐到「三者共同最新日」。
+
+    FRED 的 T10YIE 常比 DFII10/DGS10 提前一个交易日更新，各自取末点会拼出跨日组合，
+    例如 2026-11-09：实际 2.63(11-06) + 盈亏平衡 2.22(11-09) = 4.85 ≠ 名义 4.86(11-06)。
+    统一取交集最大日期可保证 ternary 恒等式闭合。无交集（极端缺数）时退回各自末点，
+    返回 common=None 由调用方在 note 中声明不可相减。
+    """
+    be_map, real_map, nom_map = dict(be), dict(real), dict(nom)
+    common = max((d for d in be_map if d in real_map and d in nom_map), default=None)
+    if common:
+        return common, {"be10": be_map[common], "real10": real_map[common], "nom10": nom_map[common]}
+    return None, {"be10": last_v(be), "real10": last_v(real), "nom10": last_v(nom)}
+
+
 def build_inflation_block() -> dict | None:
     """通胀预期与现实利率：盈亏平衡、实际利率、油/金、CPI 同比。
     数据：FRED T10YIE / DFII10 / DGS10 / CPIAUCSL；Yahoo CL=F / GC=F / ^GSPC（5 年）。"""
@@ -721,8 +755,15 @@ def build_inflation_block() -> dict | None:
     go_idx = indexed(go_w)
     spx_idx = indexed(spx_w)
 
+    # 利率三件套必须落在同一天（详见 align_rate_triplet）。研判做恒等式拆解另有硬要求：
+    # 用 rates 段的 real10 / breakeven10（与快照同日的财政部曲线），不要用本块 latest。
+    rate_dates = {"be10": be[-1][0] if be else None,
+                  "real10": real[-1][0] if real else None,
+                  "nom10": nom[-1][0] if nom else None}
+    common, trio = align_rate_triplet(be, real, nom)
+
     latest = {
-        "be10": last_v(be), "real10": last_v(real), "nom10": last_v(nom),
+        "be10": trio["be10"], "real10": trio["real10"], "nom10": trio["nom10"],
         "wti": wti[-1][1] if wti else None, "gold": gold[-1][1] if gold else None,
         "gold_oil": round(gold[-1][1] / wti[-1][1], 2) if (wti and gold and wti[-1][1]) else None,
         "cpi_yoy": cpi_yoy[-1][1] if cpi_yoy else None,
@@ -730,6 +771,8 @@ def build_inflation_block() -> dict | None:
     }
     return {
         "as_of": be[-1][0] if be else None,
+        "rates_as_of": common,
+        "rate_dates": rate_dates,
         "latest": latest,
         "series": {
             "be10": _weekly(be), "real10": _weekly(real), "nom10": _weekly(nom),
@@ -738,6 +781,9 @@ def build_inflation_block() -> dict | None:
             "cpi_yoy": cpi_yoy,
         },
         "note": ("盈亏平衡=名义−实际，含通胀风险溢价与流动性因素，不等于纯粹的通胀预期；"
+                 "latest 的 be10/real10/nom10 统一取三者共同最新日（rates_as_of），可相减闭合；"
+                 "各序列真实末点见 rate_dates（T10YIE 通常比 DFII10/DGS10 早一日）。"
+                 "研判做恒等式拆解请用 rates 段的 real10 / breakeven10（与快照同日的财政部曲线）。"
                  "油价→通胀预期为经验关系而非因果；黄金与实际利率为机会成本关系，近年相关性有漂移。"),
         "source": "FRED T10YIE/DFII10/DGS10/CPIAUCSL · Yahoo CL=F/GC=F/^GSPC（周频抽样，CPI 为同比）",
     }
@@ -1233,9 +1279,6 @@ def main() -> int:
     if liquidity.get("funding", {}).get("sofr") is None:
         notes.append("资金价格：FRED SOFR/IORB 不可用，显示「—」")
 
-    structure = build_structure(series)
-    notes.append("离散度口径：" + structure["dispersion"]["note"])
-
     print("[5b/6] 美债收益率曲线 + 三因子…", flush=True)
     curves, curves_real = {}, {}
     for yr in (as_of_anchor().year - 1, as_of_anchor().year):
@@ -1318,6 +1361,10 @@ def main() -> int:
                                 univ_label, univ_key)
     except Exception as e:  # noqa: BLE001
         notes.append(f"真实广度：成分股批量取数失败（{e}），显示「—」")
+    # 结构判别必须排在 breadth 之后：regime 上行分支要用 adv_ratio（全成分股口径）裁决参与度。
+    # 2026-11-10 前此处位于 [5b] 之前，拿不到广度，narrow-rally 沦为价差兜底。
+    structure = build_structure(series, (breadth or {}).get("adv_ratio"))
+    notes.append("离散度口径：" + structure["dispersion"]["note"])
     try:
         valuation = build_valuation(rates_block.get("real10") if rates_block else None)
         if valuation is None:

@@ -86,8 +86,13 @@
     页面用「新增/解除」标签+顶部对比行呈现，让每日看报表就能发现升级信号，无需推送（用户 2026-11-06 明确不要提醒）
   - **两套口径不可混用**：`shock.verdict` 是驱动层判断；`structure.regime` 是当日广度形态（`breadth_shape` 字段并列展示）。11-05 即「驱动层结构性去AI + 形态层全面回落」
   - 阈值为启发式（来源：2020 疫情、2023 SVB、2024 套息、2025 解放日、2011 降级对照），**只用于监控升级，不作预测**
-- `inflation.{as_of,latest{be10,real10,nom10,wti,gold,gold_oil,cpi_yoy,cpi_month},series{be10,real10,nom10,wti,gold,gold_oil,spx_idx,gold_oil_idx,cpi_yoy},note,source}`
+- `inflation.{as_of,rates_as_of,rate_dates,latest{be10,real10,nom10,wti,gold,gold_oil,cpi_yoy,cpi_month},series{...},note,source}`
   - 日频 FRED 序列按**周频抽样**（每周最后观测，最多 300 点）；`cpi_yoy` 为月度同比（最多 27 个月）
+  - **`latest` 的利率三件套取「三者共同最新日」**（`rates_as_of`）：FRED 的 `T10YIE` 常比 `DFII10/DGS10`
+    提前一个交易日更新，各取末点会拼出跨日组合、恒等式不闭合（2026-11-09 实见 2.63 + 2.22 = 4.85 ≠ 4.86）。
+    `rate_dates` 保留各序列真实末点便于审计；无交集时退回各自末点且 `rates_as_of=null`
+  - **研判引用实际利率/盈亏平衡一律用 `rates.real10` / `rates.breakeven10`**（财政部同日曲线，与指数同日），
+    不要用 `inflation.latest` 做恒等式拆解；`inflation.latest` 只用于描述序列方向与水平
   - `gold_oil_idx` / `spx_idx` 以序列首点=100 归一，仅用于相对表现，不可跨图比较绝对水平
   - **盈亏平衡 = 名义 − 实际，含通胀风险溢价与流动性因素**，不等于纯通胀预期；CPI 为月度、有发布滞后
 - `valuation.{pe,pe_date,pe_pct10y,earnings_yield,real10,erp_vs_real,hist[{date,pe}],note}`
@@ -108,6 +113,11 @@
     指数跌+等权跌且逆势稀少=全面避险；指数涨+等权涨=全面 risk-on；指数涨+等权落后=窄幅抱团。
     上行与下行同一纪律：**`structural-deai` 与 `broad-riskon` 都要求等权实际上涨**（2026-11-02 两次收紧），
     只看 `spread>0.2` 会把「等权相对抗跌」误判成「等权上涨」；等权下跌时一律按分化回落／全面避险／窄幅抱团分流。
+    **2026-11-10 起上行分支由广度裁决**（`classify_regime(..., adv_ratio)`，需在 `build_breadth` 之后调用）：
+    `adv_ratio ≥ 60%` 直接判 `broad-riskon`（多数个股上涨＝扩散，不因价差落在 ±0.2pp 噪声区而翻成抱团）；
+    `adv_ratio < 45%` 且价差未显著为正判 `narrow-rally`；45–60% 的模糊带仍用价差仲裁；
+    `adv_ratio` 缺失时退回纯价差规则（向后兼容历史回放）。触发原因：2026-11-09 SPX +2.35 / RSP +2.27
+    （spread −0.10）被判「窄幅抱团上涨」，而其 desc「少数权重股拉动」与 84.3% 上涨面、11/11 板块相反。
     **RSP−SPY 只是相对结构，不等于市场广度**（见 `breadth_note`）。
   - 观察池分组：breadth（RSP/IWM/SPY）· defensive（SCHD/VTV/XLU/XLV/XLP/IXJ）· real_assets（TIP/GSG/PICK）· ai_offense（SMH/SOXX/DRAM/MTUM/SPHB/XLK）
   - **离散度 z≥2 是跟踪池口径（约 55 只），不是全市场成分股**；用于相对比较，不可等同于「155 只标普成分股 >2σ」的官方统计
@@ -167,6 +177,10 @@
 11. **事件需带日期与来源**：预期值来自 Nasdaq 汇总，写作「市场一致预期」；无实际值与 surprise 统计，不得事后诸葛式归因。
 12. **通胀链条不可当因果**：油价→盈亏平衡是经验传导；黄金与实际利率的机会成本关系近年有漂移（央行购金、地缘溢价）；
     CPI 为月度同比、有发布滞后，不能用于判断当日行情。引用 `inflation` 时必须注明是「盈亏平衡」而非「通胀预期」本身。
+13. **实际利率/盈亏平衡只有一个引用口径**（2026-11-10 固化）：写研判做「名义 = 实际 + 盈亏平衡」拆解时，
+    一律取 `rates.real10` / `rates.breakeven10`（财政部当日曲线，与 `rates.curve.date`、指数同日，三项可闭合）；
+    `inflation.latest` 是 FRED 口径、按三者共同日期对齐（`rates_as_of`），通常比快照晚一个交易日，
+    只用于描述序列方向与水平，**不得**与 `rates.*` 混用或相互校验。两套数同时出现在一段话里即视为错误引用。
 
 ## 4c. 冲击诊断口径（2026-11-06 新增）
 
@@ -238,6 +252,14 @@
     ④ 财报日历若接口不保留历史，则当日财报缺失。
     回放模式研判固定落 `rules-v1` 规则版，刻意不写观点性判断——事后写研判必然带入前视信息。
     另：`--force` **不能**用来补历史日，它只重建「最新交易日」，会把缺的那天覆盖成最新一天的数据。
+17. **FRED 三个 10Y 序列更新不同步**（2026-11-10 固化）：`T10YIE` 可比 `DFII10`/`DGS10` 早一个交易日发布
+    （11-10 实测：T10YIE 已有 11-09 的 2.22，DFII10/DGS10 只到 11-06）。故 `inflation.latest` 必须取
+    **三者共同最新日**（`align_rate_triplet()`），否则会拼出「跨日三件套」且恒等式不闭合。
+    注意这**不是**缺数：`rates` 段的 `real10`/`breakeven10` 来自财政部曲线，当日即有值，两者差一个交易日属正常，
+    按 §4b 规则 13 分别使用即可。
+18. **`structure` 必须在 `build_breadth` 之后构建**（2026-11-10 起）：`classify_regime()` 上行分支用
+    `adv_ratio` 裁决参与度，而 `adv_ratio` 来自 502 只成分股批量取数。原实现把 `build_structure(series)`
+    放在 `[5b]` 之前，拿不到广度，导致 `narrow-rally` 沦为价差兜底。改动主流程顺序时不要把它挪回去。
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
 
@@ -303,6 +325,8 @@ cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 
 - [ ] 快照 JSON 全部核心字段非 null（或为已知「—」项且有 notes 标注）
 - [ ] `breadth.universe_key == "sp500"`；若为 `sp100`，必须确认是降级（notes/日志有 `[warn]`），不得当成全成分股引用
+- [ ] `structure.regime` 与广度读数不矛盾：`adv_ratio ≥ 60%` 时不应出现 `narrow-rally`（抱团要求少数个股上涨）
+- [ ] `inflation.latest` 的 `be10 + real10 == nom10`（容差 0.01），且 `rates_as_of` 与 `rate_dates` 自洽
 - [ ] 回放快照：`notes` 含「历史回放」、`snapshot.date` 等于目标交易日（或回退后的交易日）、`vol.put_call` 为 `null`
 - [ ] 本地 `python -m http.server` 预览：charts ≥ 6 渲染、无空白模块、红涨绿跌
 - [ ] 线上 `us-market/data/dashboard-meta.json` latestDate = 美东最近交易日
