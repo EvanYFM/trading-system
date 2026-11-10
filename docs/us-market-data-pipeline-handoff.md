@@ -270,6 +270,13 @@ SPX vs 恒生 +0.06 / −0.04。结论：**中国流动性对美股日频传导�
 18. **`structure` 必须在 `build_breadth` 之后构建**（2026-11-10 起）：`classify_regime()` 上行分支用
     `adv_ratio` 裁决参与度，而 `adv_ratio` 来自 502 只成分股批量取数。原实现把 `build_structure(series)`
     放在 `[5b]` 之前，拿不到广度，导致 `narrow-rally` 沦为价差兜底。改动主流程顺序时不要把它挪回去。
+19. **Nasdaq 日历可能整段 403，且脚本不写 notes**（2026-11-11 实测）：`api.nasdaq.com/api/calendar/{economicevents,earnings}`
+    在 11-10 那一轮对 **未来 7 天全部日期** 返回 `HTTP Error 403: Forbidden`（不是单日偶发）。
+    后果：`events.items` 只剩拍卖 + FOMC（当日 4 条），**宏观数据与财报连同市场一致预期一起消失**，
+    但 `ok:true`、`notes` 仍只有离散度一条——§3 表格里「单日失败跳过并写 notes」的表述只对**部分日期**失败成立，
+    整段失败不会留下任何标记。识别方法：`events.items` 突然降到个位数、且 `type` 只剩 `auction`/`fomc`。
+    此时**不得**把缺失的事件当成「未来两周没有数据/没有财报」，也不得引用上一份快照的预期值而不标来源；
+    研判里应显式声明事件侧降级，并只用当日快照内可核对的拍卖与 FOMC。
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
 
@@ -337,6 +344,7 @@ cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 - [ ] `breadth.universe_key == "sp500"`；若为 `sp100`，必须确认是降级（notes/日志有 `[warn]`），不得当成全成分股引用
 - [ ] `structure.regime` 与广度读数不矛盾：`adv_ratio ≥ 60%` 时不应出现 `narrow-rally`（抱团要求少数个股上涨）
 - [ ] `inflation.latest` 的 `be10 + real10 == nom10`（容差 0.01），且 `rates_as_of` 与 `rate_dates` 自洽
+- [ ] `events.items` 的 `type` 不只含 `auction`/`fomc`；若只有这两类，判为日历降级（§5 坑位 19），须在汇报中单列
 - [ ] 回放快照：`notes` 含「历史回放」、`snapshot.date` 等于目标交易日（或回退后的交易日）、`vol.put_call` 为 `null`
 - [ ] 本地 `python -m http.server` 预览：charts ≥ 6 渲染、无空白模块、红涨绿跌
 - [ ] 线上 `us-market/data/dashboard-meta.json` latestDate = 美东最近交易日
