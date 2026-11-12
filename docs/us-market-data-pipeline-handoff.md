@@ -291,6 +291,18 @@ SPX vs 恒生 +0.06 / −0.04。结论：**中国流动性对美股日频传导�
     配套：`build_breadth` 现在要求成分股末根日线 == `ref_date`，不符者计入 `stale` 并在 note 里写明——否则
     会拿「前一日涨跌」当当日涨跌。回归用例见 `tests/test_us_market_asof.py::TrailingCloseFillTests`。
     若日后 `[fill]` 日志大面积出现，说明该源已系统性滞后，应考虑换源而不是长期依赖回填。
+21. **FRED 全系超时多半是「UA × 本机代理」而不是 FRED 故障**（2026-11-13 实测并修复）：
+    07:00 那一轮 `api.stlouisfed.org` 的 **14 个序列全部** `TimeoutError / RemoteDisconnected`（3 次重试全废），
+    采集从 3 分钟拖到 17 分钟，快照仍 `ok:true`、`notes` 只有离散度一条以外多出「流动性数量/通胀与实际利率不可用」两条，
+    `funding/balances/credit` 全 null、`inflation` 整段 null。与此同时 `curl` 用**默认 UA** 0.5s 返回 200。
+    对照实验定因：curl 加 `-A "Mozilla/5.0 … us-market-pipeline/1.0"` → `http=000`（schannel: server closed abruptly，7s 断连）；
+    普通 `Mozilla/5.0` 亦失败；**去掉 UA 头 → 0.57s 200**。即本机代理（`HTTP(S)_PROXY=127.0.0.1:7890`）对
+    带浏览器式 UA 的 FRED 请求整段断连，与 FRED 站点状态无关。
+    修复：`http_get(..., ua=False)` → `http_json(url, ua=False)`，**仅 FRED 调用**不发 UA（FRED 是纯 JSON API，无副作用）；
+    其余源（Yahoo/财政部/CBOE/维基/Nasdaq）继续带 UA，它们的 UA 是必需的反爬对策。
+    识别口诀：**FRED 全系 warn + curl 正常 + 无 UA 正常 = UA/代理问题，不要重跑等待，也不要怀疑 FRED 维护**。
+    副产品：`inflation` 整段 null 时前端第⑦板块直接空白，`notes` 只会说「FRED/Yahoo 序列不可用」，
+    所以「`ok:true` + 退出码 0」完全不能作为可用判据，必须看 `inflation.latest.be10` 是否有值。
 
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
@@ -361,6 +373,8 @@ cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 - [ ] `structure.spy_d1` 与 `spx_d1` 差值应 ≤1pp；超出即怀疑其中一个用了前一日收盘
 - [ ] `structure.regime` 与广度读数不矛盾：`adv_ratio ≥ 60%` 时不应出现 `narrow-rally`（抱团要求少数个股上涨）
 - [ ] `inflation.latest` 的 `be10 + real10 == nom10`（容差 0.01），且 `rates_as_of` 与 `rate_dates` 自洽
+- [ ] `inflation.latest.be10` 非 null、`liquidity.balances` 非 null；`notes` 不含「流动性数量（净流动性）」「资金价格」「通胀与实际利率」
+      三类降级文案——命中即 FRED 取数失败（§5 坑位 21），必须修因后用 `--force` 重建，不得直接发布
 - [ ] `events.items` 的 `type` 不只含 `auction`/`fomc`；若只有这两类，判为日历降级（§5 坑位 19），须在汇报中单列
 - [ ] 回放快照：`notes` 含「历史回放」、`snapshot.date` 等于目标交易日（或回退后的交易日）、`vol.put_call` 为 `null`
 - [ ] 本地 `python -m http.server` 预览：charts ≥ 6 渲染、无空白模块、红涨绿跌

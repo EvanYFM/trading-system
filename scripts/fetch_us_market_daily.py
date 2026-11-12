@@ -120,11 +120,11 @@ AI_THEMES = {  # AI 科技子主题（等权篮子）
 FRED_KEY_FILE = WORKSPACE / "macro-workstation" / "config" / "fred_api_key.txt"
 
 # ---------------------------------------------------------------- HTTP
-def http_get(url: str, timeout: int = 20, retries: int = 2) -> bytes:
+def http_get(url: str, timeout: int = 20, retries: int = 2, ua: bool = True) -> bytes:
     last = None
     for attempt in range(retries + 1):
         try:
-            req = urllib.request.Request(url, headers=UA)
+            req = urllib.request.Request(url, headers=UA if ua else {})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
         except Exception as e:  # noqa: BLE001
@@ -132,8 +132,8 @@ def http_get(url: str, timeout: int = 20, retries: int = 2) -> bytes:
             time.sleep(1.2 * (attempt + 1))
     raise RuntimeError(f"GET failed after {retries + 1} tries: {url} :: {last}")
 
-def http_json(url: str) -> dict:
-    return json.loads(http_get(url).decode("utf-8", "replace"))
+def http_json(url: str, ua: bool = True) -> dict:
+    return json.loads(http_get(url, ua=ua).decode("utf-8", "replace"))
 
 # ---------------------------------------------------------------- Yahoo 行情
 ET_APPROX = timezone(timedelta(hours=-4))  # 美东近似（与全文件取日期口径一致）
@@ -271,7 +271,11 @@ def fred_series(series_id: str, limit: int = 30) -> list[tuple[str, float]]:
             limit = min(max(limit * 4, 120), 1200)
         url = (f"https://api.stlouisfed.org/fred/series/observations?series_id={series_id}"
                f"&api_key={key}&file_type=json&sort_order=desc&limit={limit}")
-        obs = http_json(url).get("observations", [])
+        # 2026-11-13 实测：走本机代理（HTTP(S)_PROXY=127.0.0.1:7890）时，凡带浏览器式 UA 的
+        # FRED 请求整段失败（TimeoutError / RemoteDisconnected，3 次重试全废），换默认 UA 即 0.5s 返回；
+        # curl 带同一个 pipeline UA 也复现 http=000（schannel: server closed abruptly）。
+        # FRED 是纯 JSON API，无 UA 无副作用，故此处不发 UA。
+        obs = http_json(url, ua=False).get("observations", [])
         out = [(o["date"], float(o["value"])) for o in obs if o["value"] not in (".", "")]
         return as_of_truncate(sorted(out))
     except Exception as e:  # noqa: BLE001
