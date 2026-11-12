@@ -277,6 +277,21 @@ SPX vs 恒生 +0.06 / −0.04。结论：**中国流动性对美股日频传导�
     整段失败不会留下任何标记。识别方法：`events.items` 突然降到个位数、且 `type` 只剩 `auction`/`fomc`。
     此时**不得**把缺失的事件当成「未来两周没有数据/没有财报」，也不得引用上一份快照的预期值而不标来源；
     研判里应显式声明事件侧降级，并只用当日快照内可核对的拍卖与 FOMC。
+    2026-11-12 复查：同一接口连续第二日对 11-12～11-21 全部 403，`events` 仍为 4 条 → 该降级可持续数日，按常态处理。
+20. **Yahoo 当日 `close=null` 会让整段数据静默退回前一日**（2026-11-11 数据，2026-11-12 修复）：
+    2026-11-11 收盘后近 5 小时，Yahoo v8 chart 对 **全部 ETF 与个股** 仍返回当日空棒
+    （`timestamp` 有、`close: null`、`meta.regularMarketPrice` 已是收盘价），而指数 `^GSPC` 已有当日收盘。
+    旧实现 `if c is None: continue` 会把空棒丢掉，后果是**指数更新、板块/RSP/AI 链/502 只广度全部停在昨日**，
+    而 `breadth.date` 仍按 `spx[-1]` 写成今天 —— 快照自洽性检查全过、`ok:true`、无 notes，属最危险的静默错数。
+    识别方法：**同日板块 d1 与上一份快照逐项完全相同**，或 `structure.spy_d1` 与 `spx_d1` 相差超过 1pp
+    （SPY/SPX 跟踪误差不可能这么大）。
+    修复：`fill_trailing_close()` 在 ①`regularMarketPrice` 有值 ②该价与空棒同一美东交易日 ③
+    `regularMarketTime ≥ currentTradingPeriod.regular.end`（无该字段则小时≥16）三项同时成立时回填最后一条，
+    并打印 `[fill]` 日志；盘中运行不会触发。**回填值是 Yahoo 报价页的最后成交价，非交易所官方结算价**。
+    配套：`build_breadth` 现在要求成分股末根日线 == `ref_date`，不符者计入 `stale` 并在 note 里写明——否则
+    会拿「前一日涨跌」当当日涨跌。回归用例见 `tests/test_us_market_asof.py::TrailingCloseFillTests`。
+    若日后 `[fill]` 日志大面积出现，说明该源已系统性滞后，应考虑换源而不是长期依赖回填。
+
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
 
@@ -342,6 +357,8 @@ cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 
 - [ ] 快照 JSON 全部核心字段非 null（或为已知「—」项且有 notes 标注）
 - [ ] `breadth.universe_key == "sp500"`；若为 `sp100`，必须确认是降级（notes/日志有 `[warn]`），不得当成全成分股引用
+- [ ] `breadth.date` 必须等于 `snapshot.date`；不等即为取数滞后（§5 坑位 20），不得发布
+- [ ] `structure.spy_d1` 与 `spx_d1` 差值应 ≤1pp；超出即怀疑其中一个用了前一日收盘
 - [ ] `structure.regime` 与广度读数不矛盾：`adv_ratio ≥ 60%` 时不应出现 `narrow-rally`（抱团要求少数个股上涨）
 - [ ] `inflation.latest` 的 `be10 + real10 == nom10`（容差 0.01），且 `rates_as_of` 与 `rate_dates` 自洽
 - [ ] `events.items` 的 `type` 不只含 `auction`/`fomc`；若只有这两类，判为日历降级（§5 坑位 19），须在汇报中单列

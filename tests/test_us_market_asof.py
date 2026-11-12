@@ -113,5 +113,50 @@ class CurveTruncateTests(unittest.TestCase):
         self.assertEqual(kept[latest]["10 Yr"], 4.92)
 
 
+class TrailingCloseFillTests(unittest.TestCase):
+    """当日日线 close=null 的回填护栏（2026-11-12 新增）。
+
+    背景：Yahoo 在收盘后数小时仍可能给 ETF/个股返回 close=null 的当日空棒，而指数已有值。
+    上游 `if c is None: continue` 会静默丢掉这条空棒，使 d1/d5 与整段广度退化成
+    「昨天相对前天」，但快照 date 仍写今天 —— 不报错、不写 notes，属最危险的一类静默错数。
+    这里锁住回填的四个边界：只在「同日 + 已收盘 + meta 有价」时补，其余一律不补。
+    """
+
+    BAR = int(datetime(2026, 11, 11, 14, 30, tzinfo=timezone.utc).timestamp())
+    CLOSE = int(datetime(2026, 11, 11, 21, 0, tzinfo=timezone.utc).timestamp())
+
+    def _meta(self, rmt=None, px=759.81, end=None):
+        return {"regularMarketPrice": px, "regularMarketTime": self.CLOSE if rmt is None else rmt,
+                "currentTradingPeriod": {"regular": {"end": self.CLOSE if end is None else end}}}
+
+    def test_fills_null_trailing_bar_after_close(self):
+        out = us.fill_trailing_close([self.BAR], [None], self._meta())
+        self.assertEqual(out, [759.81])
+
+    def test_keeps_existing_close_untouched(self):
+        out = us.fill_trailing_close([self.BAR], [749.92], self._meta(px=999.0))
+        self.assertEqual(out, [749.92])
+
+    def test_skips_intraday_when_session_not_closed(self):
+        # 盘中（13:00 ET）不得把未收盘价当收盘价
+        out = us.fill_trailing_close([self.BAR], [None], self._meta(rmt=self.CLOSE - 3 * 3600))
+        self.assertEqual(out, [None])
+
+    def test_skips_when_meta_date_differs(self):
+        out = us.fill_trailing_close([self.BAR], [None],
+                                     self._meta(rmt=int(datetime(2026, 11, 10, 21, 0,
+                                                                 tzinfo=timezone.utc).timestamp())))
+        self.assertEqual(out, [None])
+
+    def test_skips_without_meta_price(self):
+        self.assertEqual(us.fill_trailing_close([self.BAR], [None], {"regularMarketTime": self.CLOSE}), [None])
+        self.assertEqual(us.fill_trailing_close([self.BAR], [None], {}), [None])
+
+    def test_open_end_timestamp_is_immutable(self):
+        closes = [None]
+        us.fill_trailing_close([self.BAR], closes, self._meta())
+        self.assertEqual(closes, [None])
+
+
 if __name__ == "__main__":
     unittest.main()

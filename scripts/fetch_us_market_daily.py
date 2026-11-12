@@ -136,6 +136,39 @@ def http_json(url: str) -> dict:
     return json.loads(http_get(url).decode("utf-8", "replace"))
 
 # ---------------------------------------------------------------- Yahoo 行情
+ET_APPROX = timezone(timedelta(hours=-4))  # 美东近似（与全文件取日期口径一致）
+
+def fill_trailing_close(ts: list, closes: list, meta: dict) -> list:
+    """当日日线 close 为 null 时的兜底：用 meta 的收盘价补最后一条空棒。
+
+    2026-11-11 实测：收盘后近 5 小时，Yahoo 对 ETF/个股仍返回 close=null 的当日空棒，
+    而指数 ^GSPC 已有值。上游 `if c is None: continue` 会把这条空棒静默丢掉，令 d1/d5
+    与整段广度退化为「昨天相对前天」，但快照 date 仍是今天 —— 属于最危险的一类静默错数。
+    仅在 ① regularMarketPrice 有值 ② 该价与最后一条空棒属同一交易日 ③ 常规时段已收盘
+    三项同时成立时才回填，避免把盘中未收盘价当成收盘价。
+    回填值是 Yahoo 报价页的收盘价（最后成交价），非交易所官方结算价。
+    """
+    if not ts or not closes or closes[-1] is not None:
+        return closes
+    px = meta.get("regularMarketPrice")
+    rmt = meta.get("regularMarketTime")
+    if px is None or not rmt:
+        return closes
+    day = lambda t: datetime.fromtimestamp(t, tz=timezone.utc).astimezone(ET_APPROX).date()
+    if day(rmt) != day(ts[-1]):
+        return closes
+    end = ((meta.get("currentTradingPeriod") or {}).get("regular") or {}).get("end")
+    if end:
+        closed = rmt >= end
+    else:
+        closed = datetime.fromtimestamp(rmt, tz=timezone.utc).astimezone(ET_APPROX).hour >= 16
+    if not closed:
+        return closes
+    print(f"  [fill] 当日 close 为空，回填 {day(ts[-1])} = {px}（meta.regularMarketPrice）", flush=True)
+    out = list(closes)
+    out[-1] = float(px)
+    return out
+
 def yahoo_daily(symbol: str, rng: str = "1y") -> list[tuple[str, float]]:
     """返回 [(YYYY-MM-DD, close)] 升序；失败返回 []。"""
     url = (f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}"
@@ -144,7 +177,7 @@ def yahoo_daily(symbol: str, rng: str = "1y") -> list[tuple[str, float]]:
         d = http_json(url)
         res = d["chart"]["result"][0]
         ts = res["timestamp"]
-        closes = res["indicators"]["quote"][0]["close"]
+        closes = fill_trailing_close(ts, res["indicators"]["quote"][0]["close"], res.get("meta") or {})
         out = []
         for t, c in zip(ts, closes):
             if c is None:
@@ -473,6 +506,7 @@ def yahoo_batch(symbols: list[str], workers: int = 8) -> dict[str, list[tuple[st
                 d = json.loads(http_get(url))
                 res = d["chart"]["result"][0]
                 ts, closes = res["timestamp"], res["indicators"]["quote"][0]["close"]
+                closes = fill_trailing_close(ts, closes, res.get("meta") or {})
                 out = {}
                 for t, c in zip(ts, closes):
                     if c is None:
@@ -501,8 +535,13 @@ def build_breadth(symbols: list[str], series: dict[str, list[tuple[str, float]]]
     a20 = a50 = a200 = n20 = n50 = n200 = 0
     hi52 = lo52 = 0
     used = 0
+    stale = 0
     for sym in symbols:
         ser = series.get(sym) or []
+        if ser and ser[-1][0] != ref_date:
+            # 末根日线不是基准日（停牌／取数滞后）：若照旧计算会把「前一日涨跌」当成当日涨跌
+            stale += 1
+            continue
         closes = [c for d, c in ser if d <= ref_date]
         if len(closes) < 2:
             continue
@@ -538,7 +577,8 @@ def build_breadth(symbols: list[str], series: dict[str, list[tuple[str, float]]]
         "hi_52w": hi52, "lo_52w": lo52,
         "universe_key": universe_key,
         "universe_label": universe_label or "S&P 500（全成分股）",
-        "note": f"口径：{universe_label or 'S&P500'} {used}/{len(symbols)} 只（近1年日线）；停牌/退市/取数失败自动剔除",
+        "note": (f"口径：{universe_label or 'S&P500'} {used}/{len(symbols)} 只（近1年日线）；停牌/退市/取数失败自动剔除"
+                 + (f"；{stale} 只末根日线早于 {ref_date}（停牌或取数滞后）已剔除" if stale else "")),
         "upgrade": ("当前为 S&P100 近似口径（95 只蓝筹，会高估广度）；全成分股：--breadth-universe sp500（约 80 秒）")
                     if universe_key != "sp500" else "全成分股口径；如需加速可 --breadth-universe sp100（约 15 秒，会高估广度）",
     }
