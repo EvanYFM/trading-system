@@ -46,7 +46,7 @@
 
 | 数据 | 源 | 认证 | 降级 |
 |------|----|------|------|
-| 指数/ETF/个股/VIX/DXY/黄金/原油/MOVE/观察池 ETF | Yahoo v8 chart API | 无需 | 单 symbol 失败该字段显示「—」（逐 symbol 隔离，不拖垮全量） |
+| 指数/ETF/个股/VIX/DXY/黄金/原油/MOVE/观察池 ETF | Yahoo v8 chart API | 无需 | 单 symbol 失败该字段显示「—」（逐 symbol 隔离，不拖垮全量）；当日 `close` 为空时按 §5 坑位 20 用 `meta.regularMarketPrice` 回填（仅常规时段收盘后） |
 | 美债全期限名义/实际收益率 | home.treasury.gov 日度 CSV（2025+2026 两年） | 无需 | 该年获取失败 → notes 标注，曲线/三因子显示「—」 |
 | 期限溢价 ACMTP10 | NY Fed ACMTermPremium.xls（日度表，10MB，xlrd 解析） | 无需 | 失败 → 三因子中该项「—」 |
 | 资金价格：SOFR / EFFR / IORB | FRED `SOFR` / `EFFR` / `IORB` | `macro-workstation/config/fred_api_key.txt` | 失败 → 资金价格卡「—」并写 notes |
