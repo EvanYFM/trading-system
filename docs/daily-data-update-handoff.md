@@ -411,3 +411,15 @@ REPORT_DATE=YYYYMMDD SEAT_ROWS_SOURCE=fiona_plus_akshare REFETCH_POSITIONS=1 \
 1. **`--symbols` 必须显式指定**。两个源并非完全互补：akshare 还会多出商品池外品种（AD/BC/CY/OP/PF/PL/PR/RS）。全量并入会扩大下游按席位底表推导的品种宇宙，污染商品池。
 2. **换月期主力合约口径分歧**。akshare 按「前 20 持仓合计最大」选主力，权威主力来自行情源（按成交量）。9/24 实测 **MA/RM/SM 分歧**（akshare MA2701 vs 行情 MA2611），不覆盖会导致 build 的席位证据复核因合约不匹配失败。用 `AKSEAT_CONTRACT_OVERRIDE` 显式覆盖（接受 4 位写法，脚本自行转 3 位匹配）。
 3. **`load_position_rows` 优先级**。build 原先按固定列表先命中不完整的单源底表 → 16 个品种被判缺失。已改为优先匹配 `*_plus_*_main_position_rows_*.csv`。**合并产物必须排在单源之前。**
+
+## 夜盘时段补录：快照日期判据必须「全量一致」（2026-11-17）
+
+21:00 后快照接口的交易日会分裂：上期所/上期能源滚到次日交易日（夜盘在跑），郑商所/大商所/广期所仍停在当日。
+旧判据 `RUN_DATE not in snap_dates` 在全量集合里「报告日仍存在」时为 False，于是把 11 个上期所品种的夜盘价格写进上一交易日的 CSV
+（2026-11-16 实测：11 个品种 source_date=11-17，AG 夜盘 −4.39% 覆盖了日盘结算 −6.42%）。
+
+- **判据**：`series_fallback = bool(snap_dates - {RUN_DATE})`——只要有一条不等于报告日，**整批**走主力日线序列，
+  统一标 `SERIES_DERIVED`；正常盘后运行（全部等于报告日）行为不变。
+- **自检**：补录后必须验 `fiona_main_quotes_YYYYMMDD.csv` 的 `source_date` 单一值；
+  快照侧再验 `quote.sourceDate` 与 `marketFlow.sourceDate` 全量等于报告日，两者都过才算可用。
+- **推论**：18:30 正常日更不受影响（快照未开盘或已收盘），但任何 21:00–02:30 之间的回填都必须走序列口径。
