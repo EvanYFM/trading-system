@@ -290,10 +290,13 @@ def main() -> None:
     # 假期中补 9/29 拿到的是 9/30 行情，58/58 收盘价与 9/30 完全相同）。
     # 此时改用主力日线序列回填——该接口按日期查询，字段覆盖快照所需全部列。
     snap_dates = {re.sub(r"[^\d]", "", str(pick(item, "交易日期", "") or ""))[:8] for item in snap_rows}
-    series_fallback = RUN_DATE not in snap_dates
+    # 判据必须是「是否全部等于报告日」，不能用「报告日是否在集合内」：夜盘时段（21:00 后）
+    # 上期所/能源已滚到次日交易日、郑商所/大商所仍停在当日，集合里同时有两个日期，
+    # 旧写法 series_fallback=False，会把 11 个夜盘在跑的价格混进上一交易日的 CSV。
+    series_fallback = bool(snap_dates - {RUN_DATE})
     if series_fallback:
         print(
-            f"[warn] 快照交易日期 {sorted(snap_dates)} ≠ 报告日 {RUN_DATE}"
+            f"[warn] 快照交易日期 {sorted(snap_dates)} 未全部等于报告日 {RUN_DATE}"
             "（快照仅返回最新时段）→ 行情改用主力日线序列回填"
         )
 
