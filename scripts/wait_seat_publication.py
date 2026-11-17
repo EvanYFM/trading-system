@@ -16,6 +16,13 @@
 再宽限 SEAT_GRACE_MINUTES（默认 60，即最晚 19:30）。差两个及以上不宽限——
 那种情况多半是源侧异常，等下去也不会自己好。
 
+不空等（2026-11-17）
+-------------------
+两种情形不进入轮询，直接按现状退出（退出码 1）：① 报告日已过（REPORT_DATE < 今日）——
+那一天的席位早已定型；② 距截止还差 SEAT_MAX_LEAD_HOURS 以上（默认 6 小时）——
+日盘都没开，源侧不可能发布。此前 00:21 触发时会把 `现在早于 18:30` 当成"还没到点"，
+一路睡到当晚。
+
 发布单元
 --------
 上期所与上期能源中心同批发布，合并计为一个单元（SHFE）；郑商所、大商所、
@@ -28,7 +35,7 @@
         SEAT_POLL_SECONDS=240 python scripts/wait_seat_publication.py
 
 环境变量：REPORT_DATE / SEAT_DEADLINE(HH:MM) / SEAT_GRACE_MINUTES /
-          SEAT_POLL_SECONDS / SEAT_TARGET / SEAT_GRACE_MAX_UNITS
+          SEAT_POLL_SECONDS / SEAT_TARGET / SEAT_GRACE_MAX_UNITS / SEAT_MAX_LEAD_HOURS
 退出码：0=已发布齐，1=到点仍未齐，2=参数或输入错误
 """
 from __future__ import annotations
@@ -54,6 +61,8 @@ DEFAULT_DEADLINE = "18:30"        # 用户 2026-10-13 定：原 17:00 偏早，�
 DEFAULT_GRACE_MINUTES = 60
 DEFAULT_POLL_SECONDS = 240
 DEFAULT_GRACE_MAX_UNITS = 1
+# 提前量上限（小时）：离开截止还那么久就不空等，直接按现状退出（2026-11-17 新增）。
+DEFAULT_MAX_LEAD_HOURS = 6.0
 
 # market 字段 → 发布单元。上期所与上期能源中心同批发布，合并为 SHFE。
 UNIT_BY_MARKET = {
@@ -93,11 +102,13 @@ def exchange_map(report_date: str) -> dict[str, str]:
 
 
 def expected_symbols(report_date: str) -> set[str]:
-    """应有席位的品种集：以当日行情宇宙为准，剔除无席位的品种（SC/EC 等）。"""
-    quote_only = set(ts_config.quote_only_varieties())
+    """应有席位的品种集：以当日行情宇宙为准，剔除无席位页与链路排除的品种（SC/EC、SO 等）。"""
+    excluded = set(ts_config.quote_only_varieties()) | set(
+        ts_config.excluded_symbols("fiona_seat_rankings")
+    )
     rows = read_csv_rows(DATA_DIR / f"fiona_main_quotes_{report_date}.csv")
     symbols = {r["symbol"].strip().upper() for r in rows if r.get("symbol", "").strip()}
-    return symbols - quote_only
+    return symbols - excluded
 
 
 def missing_units(expected: set[str], covered: set[str], exch: dict[str, str]) -> dict[str, list[str]]:
@@ -120,6 +131,31 @@ def parse_hhmm(value: str) -> tuple[int, int]:
 
 def at_or_before(now: datetime, deadline: tuple[int, int]) -> bool:
     return (now.hour, now.minute) >= deadline
+
+
+def wait_block_reason(
+    now: datetime,
+    report_date: str,
+    deadline: tuple[int, int],
+    max_lead_hours: float,
+) -> str | None:
+    """不该空等的情形；返回 None 表示允许进入轮询。
+
+    2026-11-17 事故：00:21 触发、REPORT_DATE 却是前一交易日，脚本按「现在早于 18:30」
+    直接进入轮询，一路睡到当晚——而那一交易日的席位早已定型，等再久也不会变。
+    同理，离截止还有十几个小时时也不该空等（日盘都没开，源侧不可能发布）。
+    """
+    today = now.strftime("%Y%m%d")
+    if report_date < today:
+        return f"报告日 {report_date} 已过（今日 {today}），席位已定型，不再等待"
+    deadline_dt = now.replace(hour=deadline[0], minute=deadline[1], second=0, microsecond=0)
+    lead_hours = (deadline_dt - now).total_seconds() / 3600
+    if lead_hours > max_lead_hours:
+        return (
+            f"距截止 {deadline[0]:02d}:{deadline[1]:02d} 还有 {lead_hours:.1f} 小时"
+            f"（上限 {max_lead_hours:g}），不空等"
+        )
+    return None
 
 
 def is_complete(
@@ -190,6 +226,13 @@ def main() -> None:
     poll_seconds = int(os.environ.get("SEAT_POLL_SECONDS", DEFAULT_POLL_SECONDS))
     grace_max_units = int(os.environ.get("SEAT_GRACE_MAX_UNITS", DEFAULT_GRACE_MAX_UNITS))
     target = int(os.environ.get("SEAT_TARGET", "0")) or None
+    max_lead_hours = float(os.environ.get("SEAT_MAX_LEAD_HOURS", DEFAULT_MAX_LEAD_HOURS))
+
+    now0 = datetime.now(BEIJING)
+    if report_date > now0.strftime("%Y%m%d"):
+        print(f"[error] REPORT_DATE {report_date} 晚于今日 {now0:%Y%m%d}，拒绝为未来日期等待")
+        sys.exit(2)
+    block_reason = wait_block_reason(now0, report_date, deadline, max_lead_hours)
 
     expected = expected_symbols(report_date)
     if not expected:
@@ -200,6 +243,8 @@ def main() -> None:
 
     print(f"[info] 报告日 {report_date}｜应有席位品种 {len(expected)}｜截止 {deadline[0]:02d}:{deadline[1]:02d}"
           f"｜宽限 {grace_minutes} 分钟（仅当差 ≤{grace_max_units} 个发布单元）", flush=True)
+    if block_reason:
+        print(f"[info] {block_reason}", flush=True)
     if not exch:
         print("[warn] 当日行情 CSV 无 market 列，宽限逻辑不可用，仅按覆盖数等待", flush=True)
 
@@ -220,6 +265,12 @@ def main() -> None:
             print(f"[done] {report_date} 席位已发布齐：{len(covered)} 个品种", flush=True)
             print(out[-500:], flush=True)
             sys.exit(0)
+
+        if block_reason:
+            print(f"[stop] {block_reason}；当前覆盖 {len(covered)}/{len(expected)}，不进入轮询。", flush=True)
+            print("[hint] 已按现状退出，不发布残缺数据；如需继续等，可在截止后重跑，"
+                  "或放宽 SEAT_MAX_LEAD_HOURS 重新判定。", flush=True)
+            sys.exit(1)
 
         if should_extend(now, deadline, grace_minutes, units, grace_max_units):
             hard = grace_until(now, deadline, grace_minutes)

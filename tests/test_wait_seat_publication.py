@@ -24,6 +24,7 @@ from wait_seat_publication import (  # noqa: E402
     parse_hhmm,
     publication_unit,
     should_extend,
+    wait_block_reason,
 )
 
 
@@ -135,6 +136,36 @@ class UniverseHelperTests(unittest.TestCase):
 
         self.assertEqual(expected, {"A", "MA"})
         self.assertNotIn("SC", expected)
+
+
+class WaitSuppressionTests(unittest.TestCase):
+    """不该空等的两种情形（2026-11-17 事故：00:21 触发、报告日却是前一交易日，
+    脚本把「现在早于 18:30」当成还没到点，一路睡到当晚）。"""
+
+    def test_past_report_date_never_waits(self):
+        now = datetime(2026, 11, 17, 0, 21)          # 次日凌晨补前一交易日
+        reason = wait_block_reason(now, "20261116", (18, 30), 6.0)
+        self.assertIsNotNone(reason)
+        self.assertIn("已过", reason)
+
+    def test_today_but_far_before_deadline_never_waits(self):
+        now = datetime(2026, 11, 17, 0, 21)          # 离 18:30 还有 18.15 小时
+        reason = wait_block_reason(now, "20261117", (18, 30), 6.0)
+        self.assertIsNotNone(reason)
+        self.assertIn("不空等", reason)
+
+    def test_today_close_to_deadline_keeps_waiting(self):
+        """15:35 起跑等 18:30 是既有正常路径（2026-11-05 实例），不得被新护栏误伤。"""
+        self.assertIsNone(wait_block_reason(datetime(2026, 11, 17, 15, 35), "20261117", (18, 30), 6.0))
+
+    def test_lead_boundary_is_strict(self):
+        """恰好 6 小时仍可等；多一分钟就退出——边界取「严格大于」。"""
+        self.assertIsNone(wait_block_reason(datetime(2026, 11, 17, 12, 30), "20261117", (18, 30), 6.0))
+        self.assertIsNotNone(wait_block_reason(datetime(2026, 11, 17, 12, 29), "20261117", (18, 30), 6.0))
+
+    def test_after_deadline_hands_back_to_deadline_logic(self):
+        """过了截止不该由本护栏处理（宽限/停止由 should_extend 与截止分支负责）。"""
+        self.assertIsNone(wait_block_reason(datetime(2026, 11, 17, 18, 31), "20261117", (18, 30), 6.0))
 
 
 if __name__ == "__main__":
