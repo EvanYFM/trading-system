@@ -423,3 +423,22 @@ REPORT_DATE=YYYYMMDD SEAT_ROWS_SOURCE=fiona_plus_akshare REFETCH_POSITIONS=1 \
 - **自检**：补录后必须验 `fiona_main_quotes_YYYYMMDD.csv` 的 `source_date` 单一值；
   快照侧再验 `quote.sourceDate` 与 `marketFlow.sourceDate` 全量等于报告日，两者都过才算可用。
 - **推论**：18:30 正常日更不受影响（快照未开盘或已收盘），但任何 21:00–02:30 之间的回填都必须走序列口径。
+
+## 席位等待不再空等 + SO 退出取数（2026-11-17）
+
+`wait_seat_publication.py` 新增 `wait_block_reason()`，两种情形**不进轮询**、按现状退出（退出码 1）：
+
+1. **报告日已过**（`REPORT_DATE` < 今日）——那一交易日的席位早已定型，等再久也不会变；
+2. **距 18:30 截止还有 `SEAT_MAX_LEAD_HOURS` 以上**（默认 6 小时）——日盘都没开，源侧不可能发布。
+
+修的是 2026-11-17 的实际故障：00:21 触发、报告日却是前一交易日，脚本把「现在早于 18:30」当成"还没到点"，
+一路 sleep 到当晚。15:35 起跑等 18:30 的既有路径不受影响（有回归用例锁住）。
+
+SO（葵花籽油，2026-11-11 上市）同日退出：用户确认"不关注该品种"，
+`config/seat_universe.yaml` 的 `fiona_market_quotes` 与 `fiona_seat_rankings` **两条链路同时排除**；
+`expected_symbols()` 现在同时扣 `quote_only_varieties` 与 `fiona_seat_rankings` 排除集，
+旧 CSV 里残留 SO 也不会再把它算进"应有席位"。行情品种数 59 → 58，席位门槛恢复 56/56。
+
+**已知非确定性（未修）**：席位脚本的"活跃合约"是抓取时刻解析的，跨日夜盘抓与次日午间抓可能落到不同合约
+（2026-11-16 实测：00:22 抓到 J2707/PB2706/…，12:17 抓到 J2705/LC2704），品种集合与覆盖数不变，但合约级明细不同。
+同一报告日重复抓取会有此漂移，属既有行为；如需严格可复现，应改为按当日行情 CSV 的 `contract` 选主力。
