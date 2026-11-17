@@ -55,6 +55,15 @@ class SeatUniverseSyncTests(unittest.TestCase):
             self.assertIsInstance(excluded, frozenset)
             self.assertTrue(excluded)
 
+    def test_so_excluded_from_both_futures_pipelines(self):
+        """2026-11-17 用户确认不关注 SO：行情与席位两条链路都不得再取、再等。
+
+        这条与 SC/EC「行情保留、席位排除」的口径不同，是「不进本站宇宙」，
+        因此允许两条链路同时排除；改动此处必须先拿到用户确认。
+        """
+        for pipeline in ("fiona_market_quotes", "fiona_seat_rankings"):
+            self.assertIn("SO", ts_config.excluded_symbols(pipeline))
+
     def test_yaml_mentions_single_source_rule(self):
         self.assertIn("唯一权威源", README_TEXT)
 
