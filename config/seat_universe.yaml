@@ -83,9 +83,15 @@ symbols:
   # 工作站重点观察品种
   watchlist: [AU, AG, SN, LC, FU, JM, I, FG, SA, AO, SH, M, JD, LH, P, RU]
   # 有行情、无席位持仓页的品种（build_research_dashboard 专属：行情保留、席位留空）
+  # 该名单同时被 wait_seat_publication.expected_symbols() 扣减 —— 即"席位等待门槛"。
+  # BZ（纯苯）：2026-11-17、11-18 源端会员持仓连续两日 total=0（同所 EB 当日 240 行正常、
+  # BZ2612 当日成交 7.6 万手，非停牌），此前 11-02～11-16 每日约 20 行。
+  # 2026-11-18 用户决定列入 quote_only：行情照常、席位留空，等待门槛 56→55。
+  # 注意：本项不写入 fiona_seat_rankings 排除集，席位脚本继续尝试抓取，源端恢复即自动回到正常口径。
   quote_only_varieties:
     SC: 原油
     EC: 欧线集运
+    BZ: 纯苯
   # 中金所金融期货：席位源 Fiona 不覆盖，商品席位统计与网站均不纳入
   finance: [IH, IF, IC, IM, T, TF, TS, TL]
   # 交易所已停止公布席位或不在网站宇宙的死品种

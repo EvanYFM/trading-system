@@ -442,3 +442,29 @@ SO（葵花籽油，2026-11-11 上市）同日退出：用户确认"不关注该
 **已知非确定性（未修）**：席位脚本的"活跃合约"是抓取时刻解析的，跨日夜盘抓与次日午间抓可能落到不同合约
 （2026-11-16 实测：00:22 抓到 J2707/PB2706/…，12:17 抓到 J2705/LC2704），品种集合与覆盖数不变，但合约级明细不同。
 同一报告日重复抓取会有此漂移，属既有行为；如需严格可复现，应改为按当日行情 CSV 的 `contract` 选主力。
+
+## BZ 列入 quote_only（2026-11-18）
+
+**触发**：2026-11-17、11-18 源端 BZ（纯苯）会员持仓连续两日 `total=0`。判别依据三条——
+同为大商所的 EB 当日 240 行正常（排除交易所整体延迟）、`BZ2612` 当日成交 76,143 手（排除停牌）、
+11-02～11-16 每日约 20 行（排除长期无席位页）。结论：源端品种级中断。
+
+**决定**：用户 2026-11-18 确认把 BZ 列入 `config/seat_universe.yaml` 的 `quote_only_varieties`
+（语义同 SC/EC：行情保留、席位留空）。
+
+**影响**
+- 席位等待门槛 **56 → 55**（`expected_symbols()` 扣 `quote_only_varieties`），`make daily-wait` 恢复秒过。
+- 快照仍 **58 品种 / 8 板块**：BZ 不再出现在保证金底表（无席位即不入 `institutional_resonance.csv`），
+  由 `build_research_dashboard` 的 quote_only 分支补位，sector 走 `SECTOR_OVERRIDES`、`brokerRanking` 空数组、`margin.perLot` 记 0。
+- 保证金日报自动降为 **55 行**（BZ 无席位即不出现在该表），属口径联动，不是缺行。
+
+**为什么不照搬 SO 的处理**：SO 无板块映射、本就不进快照宇宙，故双链路排除；BZ 有板块映射、属 58 品种宇宙，
+只能走 quote_only（否则快照会掉到 57）。两者理由不可互换。
+
+**刻意没做的一件事**：未把 BZ 写入 `fiona_seat_rankings` 排除集。席位脚本继续尝试抓 BZ——quote_only 分支只在
+品种未被保证金行覆盖时补位，源端恢复后 BZ 自动回到正常口径（有席位、有 perLot），无需二次改配置。
+代价是每日一条 `[warn] 未返回数据的合约: BZ2701` 噪声，属预期。
+
+**遗留**：`build_research_dashboard.SEAT_BOARD_UNPUBLISHED = {"BZ"}`（2026-09-18 为"排名板未公布但机构页有持仓"而设）
+现已与 quote_only 重叠。其 `unpublished_extra` 从机构 `contract_rows` 补排名，而当日 `contract_rows` 无 BZ 行（1517 行零 BZ），
+实为空操作，暂留不删；待源端恢复、BZ 退出 quote_only 时一并复核。
