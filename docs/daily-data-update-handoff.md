@@ -468,3 +468,20 @@ SO（葵花籽油，2026-11-11 上市）同日退出：用户确认"不关注该
 **遗留**：`build_research_dashboard.SEAT_BOARD_UNPUBLISHED = {"BZ"}`（2026-09-18 为"排名板未公布但机构页有持仓"而设）
 现已与 quote_only 重叠。其 `unpublished_extra` 从机构 `contract_rows` 补排名，而当日 `contract_rows` 无 BZ 行（1517 行零 BZ），
 实为空操作，暂留不删；待源端恢复、BZ 退出 quote_only 时一并复核。
+
+## smoke 依赖 jsdom：缺失时静默跳过（2026-11-19 记录）
+
+`make smoke` 调用 `scripts/smoke_dom.mjs`，jsdom 装在仓库根 `tmp/domtest`（`tmp/` 已在 `.gitignore`）。
+2026-11-17 清理 `tmp/`（126 MB）时把 `domtest` 一并删除，此后 `make smoke` 只打印
+`[skip] 未安装 jsdom，跳过渲染冒烟` 并 **exit 0** —— 构建链路仍显示全绿，实际没有做任何渲染校验。
+2026-11-19 重装后补跑，冒烟通过（四个关键区块有内容、无脚本异常）。
+
+**重装命令**（28 个包 / 约 22 MB）：
+
+```
+mkdir -p tmp/domtest && cd tmp/domtest
+npm init -y && npm i jsdom --registry=https://registry.npmmirror.com
+```
+
+**判据**：`make smoke` 输出中出现 `[skip]` 即视为**未校验**，不得计入"通过"。清理 `tmp/` 后必须重装；
+若希望更硬，可让脚本在缺依赖时非零退出（尚未实施，需用户确认后改）。
