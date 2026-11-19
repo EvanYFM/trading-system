@@ -38,7 +38,8 @@
 ## 5. 已知边界（有意为之，勿当 bug 修）
 
 - scripts 平铺不建 src 包为**渐进决策**：公共口径已收 ts_config；报表公共逻辑深度抽包需日更实跑验证后进行。
-- BZ 纯苯 ranking 板未公布时证据 CSV 无行属预期（SEAT_BOARD_UNPUBLISHED 豁免）。
+- 排名板整板未公布（全部行 0 持仓 + 非零变化）时证据 CSV 无行属预期，走 placeholder 放行；
+  `SEAT_BOARD_UNPUBLISHED` 已于 2026-11-19 BZ 恢复后清空，**它不得与 quote_only 名单重叠**（重叠会重复计数）。
 - SC/EC 无席位有行情（QUOTE_ONLY_VARIETIES），brokerRanking 留空不伪造。
 - 快照默认拒绝覆盖：已有目标日快照只在显式 REBUILD_SNAPSHOT=1 时重建。
 - tdx 链路排除 SC/EC/PD/PT 是 0921 首跑口径，是否纳入网站宇宙待用户确认。

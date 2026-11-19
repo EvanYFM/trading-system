@@ -485,3 +485,24 @@ npm init -y && npm i jsdom --registry=https://registry.npmmirror.com
 
 **判据**：`make smoke` 输出中出现 `[skip]` 即视为**未校验**，不得计入"通过"。清理 `tmp/` 后必须重装；
 若希望更硬，可让脚本在缺依赖时非零退出（尚未实施，需用户确认后改）。
+
+## BZ 移出 quote_only + 席位翻倍缺陷修复（2026-11-19）
+
+**触发**：BZ 源端 11-17、11-18 连续两日无会员持仓后，11-19 恢复发布（`BZ2612` 无当日数据，
+脚本回退 `BZ2701`，25 行）。用户当日确认把 BZ 移出 `quote_only_varieties`，席位门槛恢复 **56/56**。
+
+**同时暴露的缺陷（当日发布前拦下）**：`build_research_dashboard` 的 `SEAT_BOARD_UNPUBLISHED = {"BZ"}`
+是 2026-09-18 为「排名板未公布、机构页有持仓」设的补充通道，它把机构 `contract_rows` 里该品种的行
+**追加**到 `rankings_rows`。BZ 无席位期间 `contract_rows` 零 BZ 行，追加是空操作；源端一恢复，
+`full_position_rows` 已含同一批 25 行，追加变成**重复计数，席位数字直接翻倍**
+（实测国泰君安多单 4039 → 8078、广发 2117 → 4234，netLong/netShort 全线 ×2）。
+
+**修复**：`quote_only_varieties` 与 `SEAT_BOARD_UNPUBLISHED` 两处同时清空 BZ（**必须成对操作**），
+新增 `test_spec_sync.test_quote_only_not_overlapping_unpublished_board` 守住「两集合不得重叠」这一不变量。
+重建后 BZ 席位回到单倍（国泰君安 4039/2933、浙商 739/168），与 `contract_rows` 聚合逐项一致。
+
+**判据**：任何品种从「无席位」恢复为「有席位」的当天，必须核对快照席位数字与
+`output/institutional_seat_report_YYYYMMDD/data/contract_rows.csv` 的经纪商聚合是否 1:1，
+只看「有没有 ranking」会漏掉翻倍。
+
+**顺带影响**：`SPEC.md` 第 5 节该条已改写（不再把 BZ 列为预期豁免）；测试数 174 → 175。

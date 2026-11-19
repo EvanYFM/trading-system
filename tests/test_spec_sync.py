@@ -67,6 +67,19 @@ class SeatUniverseSyncTests(unittest.TestCase):
     def test_yaml_mentions_single_source_rule(self):
         self.assertIn("唯一权威源", README_TEXT)
 
+    def test_quote_only_not_overlapping_unpublished_board(self):
+        """quote_only 与 SEAT_BOARD_UNPUBLISHED 不得重叠（2026-11-19 席位翻倍事故）。
+
+        重叠时 build_research_dashboard 会把该品种的持仓行取两遍：rankings_rows 已含
+        fiona 主力持仓行，unpublished_extra 再从机构 contract_rows 追加同一批行，
+        席位数字直接翻倍（实测国泰君安 BZ 多单 4039 → 8078）。BZ 于 2026-11-19 源端恢复后
+        已从两个集合同时移出，此测试防止再次叠加。
+        """
+        import build_research_dashboard as dashboard
+
+        overlap = set(ts_config.quote_only_varieties()) & set(dashboard.SEAT_BOARD_UNPUBLISHED)
+        self.assertEqual(overlap, set(), f"两处口径重叠会重复计数: {sorted(overlap)}")
+
 
 if __name__ == "__main__":
     unittest.main()

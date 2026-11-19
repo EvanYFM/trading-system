@@ -43,10 +43,14 @@ WATCHLIST_SYMBOLS = ts_config.watchlist_symbols()
 # 油化工特殊品种（SC/EC），无席位持仓数据但补充行情/基差/仓单等；
 # brokerRanking 与 marketFlow 留空。
 QUOTE_ONLY_VARIETIES = ts_config.quote_only_varieties()
-# 2026-09-18：BZ 纯苯排名板未公布（大商所停止公布 bz2610 前 20 席排名），但其机构
-# broker 追踪页仍有真实持仓（国泰君安 3727/4521 等），ranking 用机构数据正常生成，
-# 证据 CSV（variety 板）无行属预期，豁免校验；排名恢复后移除。
-SEAT_BOARD_UNPUBLISHED = {"BZ"}
+# 排名板未公布、但机构 broker 追踪页仍有真实持仓的品种：ranking 从机构 contract_rows
+# 补充生成，且豁免 validate_seat_evidence（证据 CSV 无行属预期）。
+# 2026-09-18 曾为 BZ 纯苯设置 = {"BZ"}；2026-11-19 BZ 源端恢复 variety 板发布，
+# 用户确认移出，本集合清空。**清空是必须的**：留在集合里会把 contract_rows 中该品种的
+# 持仓行再追加一次（rankings_rows 已含同一批行），导致席位数字翻倍
+# （2026-11-19 实测国泰君安 4039 → 8078）。新增成员前须确认该品种不在
+# fiona 主力持仓行里，否则会重复计数。
+SEAT_BOARD_UNPUBLISHED: set[str] = set()
 BASELINE_LOOKBACK = 10   # 宇宙规模基线取最近 N 个历史快照（见 validate_universe_not_shrunk）
 BEIJING = ZoneInfo("Asia/Shanghai")
 
