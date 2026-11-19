@@ -212,6 +212,35 @@ SPX vs 恒生 +0.06 / −0.04。结论：**中国流动性对美股日频传导�
 但 structural 仍有 2/4 命中 → `verdict` 标「结构性去AI」。**读法：先看 `delta.cleared/newly_triggered` 与当日实际读数，
 标签只作索引；与 `structure.regime` 分开陈述，都不作为方向判断。**
 
+## 4e. ETF 比值与原油口径（2026-11-19 新增）
+
+### ETF 结构比值（快照 `etf_ratios`）
+
+- 9 组：`SMH/SPY`、`IWM/SPY`、`KRE/XLF`、`GDX/GLD`、`MAGS/SPY`、`IBIT/SPY`、`XLE/SPY`、
+  `XLU/SPY`、`XBI/SPY`；与 `RISK_RATIOS` 的 5 组互补，不重复。
+- **只输出 `d5` / `d20` / `z60`，不输出「比值 > 1 代表什么」**：绝对水平无统一经济含义（§4b 规则 1）。
+- `z60` = 当前比值相对过去 60 个交易日的标准化偏离；样本 <30 个交易日返回 `null`，
+  前端标「样本不足」（MAGS 2023-04、IBIT 2024-01 上市，早期 `--date` 回放会命中）。
+- `d20` 是**比值本身**的百分比变化，不是相对强弱 pp；两者在快速分化时排序会不同。
+
+### 原油与成品油（快照 `oil`）
+
+- 价格/裂解：Yahoo 连续合约 `CL=F` / `BZ=F` / `RB=F` / `HO=F`（5y）。裂解为**美国口径**：
+  汽油 `RB×42 − WTI`、馏分油 `HO×42 − WTI`（美元/桶）；与 ICE 欧洲柴油裂解
+  （Gasoil/Brent，美元/吨 ÷ 7.45）**不可直接比较**，量级差可达 10–15 美元。
+- 裂解必须同时给**绝对水平 + 5 年分位**：从 103 降到 80 与从 10 降到 7 是两件事——
+  前者仍在 90+ 分位，炼厂加工吸引力仍高，不会因「裂解下降」就降负。只报变化会误导。
+- 库存/炼厂：EIA `hist_xls` 静态文件（`WCESTUS1w` / `WGTSTUS1w` / `WDISTUS1w` / `WCRRIUS2w`），
+  周度、无需 API key。**FRED 已不再分发这四条序列**（2026-11-19 实测返回
+  `Bad Request. The series does not exist.`），不要再回头去 FRED 找。
+- 周度数据发布滞后 5–9 天（周三/周四），`inventory_dates` 与 `oil.as_of` 通常不等；
+  前端必须分别显示数据日，不得把周度库存说成「当日」。
+- `verdict` 是**规则判别**，不是预测：三类情形各 3 个条件，≥2 且唯一领先才成立，否则 `mixed`。
+  「炼厂复产」与「终端需求转弱」的差别只在**炼厂投入方向**：投入升=复产（对油价偏多），投入降=需求弱（偏空）。
+- `gaps` 必须随快照发布：新加坡 MOPS 柴油、Dubai 月差、中东装船到港、ICE 欧洲柴油、战争险保费
+  均无免费源；任何「亚洲受影响最大」的结论在本站**不可验证**。
+- `brent_wti_d20` 是价差本身的百分比变化，价差接近 0 时会被放大；解读跨区价差优先看绝对美元变化。
+
 ## 5. 已知工程坑
 
 0. **期货连续合约换月会污染相邻快照价差**：CL=F/GC=F 换月时，两日收盘价差会包含合约切换，不等于当日涨跌。
@@ -388,6 +417,8 @@ cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 - [ ] `inflation.latest.be10` 非 null、`liquidity.balances` 非 null；`notes` 不含「流动性数量（净流动性）」「资金价格」「通胀与实际利率」
       三类降级文案——命中即 FRED 取数失败（§5 坑位 21），必须修因后用 `--force` 重建，不得直接发布
 - [ ] `events.items` 的 `type` 不只含 `auction`/`fomc`；若只有这两类，判为日历降级（§5 坑位 19），须在汇报中单列
+- [ ] `etf_ratios.rows` 为 9 条且 `missing` 为空（或有 notes 说明）；`z60=null` 的行必须标「样本不足」
+- [ ] `oil.inventories` 为 4/4；`oil.verdict.code` 非 `mixed` 时须与 `oil.scenarios` 分数自洽；`oil.gaps` 非空
 - [ ] 回放快照：`notes` 含「历史回放」、`snapshot.date` 等于目标交易日（或回退后的交易日）、`vol.put_call` 为 `null`
 - [ ] 本地 `python -m http.server` 预览：charts ≥ 6 渲染、无空白模块、红涨绿跌
 - [ ] 线上 `us-market/data/dashboard-meta.json` latestDate = 美东最近交易日

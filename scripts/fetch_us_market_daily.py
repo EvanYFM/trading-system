@@ -86,6 +86,27 @@ RISK_RATIOS = [  # (分子, 分母, 键, 中文名, 含义) —— 只看比值�
     ("HYG", "IEF", "credit", "高收益债 / 7-10年国债", "比值上行 = 信用风险偏好抬升"),
     ("RSP", "SPY", "breadth", "等权 / 市值权", "比值上行 = 等权相对占优（相对结构，非完整广度）"),
 ]
+# ETF 结构比值（与上面 5 组互补，不重复）：用于把「情绪」拆成可观测的风险因子，
+# 一律只看变化与 z-score，绝对水平无统一经济含义（沿用 2026-10-23 口径修正）。
+ETF_RATIOS = [
+    ("SMH", "SPY", "smh_spy", "半导体 / 标普", "上行 = AI 硬件风险偏好抬升"),
+    ("IWM", "SPY", "iwm_spy", "小盘 / 标普", "上行 = 小盘与利率敏感板块占优"),
+    ("KRE", "XLF", "kre_xlf", "区域银行 / 大行", "下行 = 信用体系局部承压"),
+    ("GDX", "GLD", "gdx_gld", "金矿股 / 金价", "下行 = 避险资产内部也在去风险"),
+    ("MAGS", "SPY", "mags_spy", "Mag7 / 标普", "下行 = 权重抱团瓦解"),
+    ("IBIT", "SPY", "ibit_spy", "比特币 ETF / 标普", "最高 β 的全球风险偏好"),
+    ("XLE", "SPY", "xle_spy", "能源 / 标普", "上行 = 通胀交易占优"),
+    ("XLU", "SPY", "xlu_spy", "公用事业 / 标普", "上行 = 防御占优"),
+    ("XBI", "SPY", "xbi_spy", "生物科技 / 标普", "上行 = 高久期成长风险偏好"),
+]
+ETF_RATIO_TICKERS = sorted({s for a, b, *_ in ETF_RATIOS for s in (a, b)})
+# EIA 周度序列（xls 静态文件，无需 API key；Data 1 表从第 4 行起为数据）
+EIA_SERIES = {
+    "crude": ("WCESTUS1w", "商业原油库存（除 SPR）", "千桶"),
+    "gasoline": ("WGTSTUS1w", "汽油库存", "千桶"),
+    "distillate": ("WDISTUS1w", "馏分油库存", "千桶"),
+    "refinery": ("WCRRIUS2w", "炼厂原油净投入", "千桶/日"),
+}
 STYLE_GROUPS = {  # 风格三组（等权，成分来自 11 只 SPDR）
     "defensive": ("防御（必需消费/公用/医疗/地产）", ["XLP", "XLU", "XLV", "XLRE"]),
     "cyclical": ("周期（工业/材料/能源/金融）", ["XLI", "XLB", "XLE", "XLF"]),
@@ -832,6 +853,241 @@ def build_inflation_block() -> dict | None:
         "source": "FRED T10YIE/DFII10/DGS10/CPIAUCSL · Yahoo CL=F/GC=F/^GSPC（周频抽样，CPI 为同比）",
     }
 
+# ---------------------------------------------------------------- ETF 比值矩阵
+def _zscore(vals: list[float], n: int = 60) -> float | None:
+    """当前值相对过去 n 个观测的标准化偏离；样本不足 30 返回 None。"""
+    w = [v for v in vals[-n:] if v is not None]
+    if len(w) < 30:
+        return None
+    m = sum(w) / len(w)
+    var = sum((x - m) ** 2 for x in w) / (len(w) - 1)
+    sd = var ** 0.5
+    if not sd:
+        return None
+    return round((vals[-1] - m) / sd, 2)
+
+def build_etf_ratios(series: dict[str, list[tuple[str, float]]]) -> dict | None:
+    """9 组 ETF 结构比值：5/20 日变化 + 60 日 z-score。
+
+    只输出变化与标准化偏离，不赋予「比值 > 1」任何绝对含义。
+    """
+    rows, missing, as_of = [], [], ""
+    for num, den, key, name, meaning in ETF_RATIOS:
+        a, b = dict(series.get(num) or []), dict(series.get(den) or [])
+        dates = sorted(set(a) & set(b))
+        if len(dates) < 31:
+            missing.append(f"{num}/{den}（共同交易日 {len(dates)}）")
+            rows.append({"key": key, "name": name, "num": num, "den": den,
+                         "meaning": meaning, "last": None, "d5": None, "d20": None,
+                         "z60": None, "spark": []})
+            continue
+        ratio = [a[d] / b[d] for d in dates if b[d]]
+        rser = list(zip(dates, ratio))
+        as_of = as_of or dates[-1]
+        rows.append({
+            "key": key, "name": name, "num": num, "den": den, "meaning": meaning,
+            "last": round(ratio[-1], 4),
+            "d5": ret_n(rser, 5), "d20": ret_n(rser, 20),
+            "z60": _zscore(ratio),
+            "spark": [round(v, 4) for v in ratio[-20:]],
+        })
+    if not rows:
+        return None
+    return {
+        "as_of": as_of,
+        "rows": rows,
+        "note": ("比值只用于比较变化：d5/d20 为比值本身的百分比变化；z60 为当前比值相对过去 60 个"
+                 "交易日的标准化偏离（|z|≥1.5 视为极端）。绝对水平无统一经济含义。"),
+        "missing": missing,
+    }
+
+# ---------------------------------------------------------------- 原油与成品油
+def _eia_weekly(key: str) -> list[tuple[str, float]]:
+    """EIA 周度 xls → [(YYYY-MM-DD, value)] 升序；失败返回 []。
+
+    走 eia.gov 的 hist_xls 静态文件（无需 API key）。FRED 已不再分发这些库存序列
+    （2026-11-19 实测 WCESTUS1/WGTSTUS1 返回 series does not exist）。
+    """
+    code = EIA_SERIES[key][0]
+    try:
+        raw = http_get(f"https://www.eia.gov/dnav/pet/hist_xls/{code}.xls")
+        import xlrd  # vendor
+        book = xlrd.open_workbook(file_contents=raw)
+        sh = book.sheet_by_name("Data 1")
+        out = []
+        for r in range(3, sh.nrows):
+            d, v = sh.cell_value(r, 0), sh.cell_value(r, 1)
+            if not isinstance(d, (int, float)) or not isinstance(v, (int, float)):
+                continue
+            day = (datetime(1899, 12, 30) + timedelta(days=int(d))).strftime("%Y-%m-%d")
+            out.append((day, float(v)))
+        if AS_OF:
+            out = [x for x in out if x[0] <= AS_OF]
+        return out
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] EIA {code}: {e}", flush=True)
+        return []
+
+def _seasonal_dev(ser: list[tuple[str, float]]) -> float | None:
+    """最新值相对前 5 年同周（±21 天）均值的偏离 %，用于剔除季节性。"""
+    if len(ser) < 60:
+        return None
+    latest_d, latest_v = ser[-1]
+    base = datetime.strptime(latest_d, "%Y-%m-%d")
+    picks = []
+    for k in range(1, 6):
+        target = base - timedelta(days=365 * k)
+        best = min(ser, key=lambda x: abs((datetime.strptime(x[0], "%Y-%m-%d") - target).days))
+        if abs((datetime.strptime(best[0], "%Y-%m-%d") - target).days) <= 21:
+            picks.append(best[1])
+    if len(picks) < 3:
+        return None
+    avg = sum(picks) / len(picks)
+    return round((latest_v / avg - 1) * 100, 1) if avg else None
+
+def _pctile(hist: list[float], v: float | None) -> float | None:
+    if not hist or v is None:
+        return None
+    return round(sum(1 for x in hist if x <= v) / len(hist) * 100, 1)
+
+def build_oil_block(series: dict[str, list[tuple[str, float]]] | None = None) -> dict | None:
+    """原油与成品油：价格/跨区价差、裂解价差（含 5 年分位）、EIA 周度库存与炼厂投入、
+    三情形状态判别、以及明确的数据缺口。
+
+    免费口径只覆盖美国：ICE 欧洲柴油、新加坡 MOPS 柴油、Dubai 月差、中东装船到港均不可得，
+    故「亚洲受影响最大」在本站不可验证，只列为缺口。
+    """
+    def merge(local: list[tuple[str, float]], sym: str) -> list[tuple[str, float]]:
+        """用主流程 series 的当日收盘覆盖 5y 序列的重叠日，避免两次请求的报价漂移
+        造成「速览 WTI −4.29% / 原油板块 −4.24%」这类跨模块不一致。"""
+        cur = dict((series or {}).get(sym) or [])
+        return [(d, cur.get(d, v)) for d, v in local] if cur else local
+
+    wti = merge(yahoo_daily("CL=F", "5y"), "CL=F")
+    if not wti:
+        return None
+    brent = merge(yahoo_daily("BZ=F", "5y"), "BZ=F")
+    rb = merge(yahoo_daily("RB=F", "5y"), "RB=F")
+    ho = merge(yahoo_daily("HO=F", "5y"), "HO=F")
+
+    def crack_series(prod: list[tuple[str, float]], mult: float) -> list[tuple[str, float]]:
+        pm, wm = dict(prod), dict(wti)
+        return [(d, pm[d] * mult - wm[d]) for d in sorted(set(pm) & set(wm))]
+
+    gas_c, dist_c = crack_series(rb, 42.0), crack_series(ho, 42.0)
+    gas_v = gas_c[-1][1] if gas_c else None
+    dist_v = dist_c[-1][1] if dist_c else None
+
+    bw_ser = [(d, dict(brent)[d] - dict(wti)[d]) for d in sorted(set(dict(brent)) & set(dict(wti)))]
+
+    wti_d1, wti_d5, wti_d20 = ret_n(wti, 1), ret_n(wti, 5), ret_n(wti, 20)
+    price = {
+        "wti": round(wti[-1][1], 2), "wti_date": wti[-1][0],
+        "wti_d1": wti_d1, "wti_d5": wti_d5, "wti_d20": wti_d20,
+        "brent": round(brent[-1][1], 2) if brent else None,
+        "brent_wti": round(bw_ser[-1][1], 2) if bw_ser else None,
+        "brent_wti_d20": ret_n(bw_ser, 20) if bw_ser else None,
+        "wti_spark": [round(v, 2) for _, v in wti[-20:]],
+        "brent_wti_spark": [round(v, 2) for _, v in bw_ser[-20:]],
+    }
+    crack = {
+        "gasoline": {"name": "汽油（RBOB×42 − WTI）", "value": round(gas_v, 2) if gas_v is not None else None,
+                     "d5": ret_n(gas_c, 5), "d20": ret_n(gas_c, 20),
+                     "pct5y": _pctile([v for _, v in gas_c], gas_v),
+                     "spark": [round(v, 2) for _, v in gas_c[-20:]]},
+        "distillate": {"name": "馏分油（HO×42 − WTI）", "value": round(dist_v, 2) if dist_v is not None else None,
+                       "d5": ret_n(dist_c, 5), "d20": ret_n(dist_c, 20),
+                       "pct5y": _pctile([v for _, v in dist_c], dist_v),
+                       "spark": [round(v, 2) for _, v in dist_c[-20:]]},
+        "note": ("美国口径：汽油 RB×42−WTI、馏分油 HO×42−WTI（美元/桶）；与 ICE 欧洲柴油裂解"
+                 "（Gasoil/Brent）不可直接比较。分位基于近 5 年日线。"),
+    }
+
+    inv, raw = [], {}
+    for key, (code, name, unit) in EIA_SERIES.items():
+        ser = _eia_weekly(key)
+        raw[key] = ser
+        if not ser:
+            continue
+        last_d, last_v = ser[-1]
+        prev4 = ser[-5][1] if len(ser) >= 5 else None
+        year_ago = ser[-53][1] if len(ser) >= 53 else None
+        scale = 1000.0 if unit == "千桶" else 1.0
+        inv.append({
+            "key": key, "name": name, "date": last_d,
+            "unit": "百万桶" if unit == "千桶" else unit,
+            "value": round(last_v / scale, 1),
+            "m4": pct(last_v, prev4), "yoy": pct(last_v, year_ago),
+            "dev5y": _seasonal_dev(ser),
+            "spark": [round(v / scale, 1) for _, v in ser[-20:]],
+        })
+
+    def g(key: str, field: str):
+        for x in inv:
+            if x["key"] == key:
+                return x.get(field)
+        return None
+
+    dist_d20 = crack["distillate"]["d20"]
+    gas_m4, dist_m4 = g("gasoline", "m4"), g("distillate", "m4")
+    crude_m4, crude_yoy, ref_m4 = g("crude", "m4"), g("crude", "yoy"), g("refinery", "m4")
+
+    def scored(name: str, desc: str, items: list[tuple[str, str, str, bool]]) -> dict:
+        return {"name": name, "desc": desc, "score": sum(1 for *_, hit in items if hit),
+                "items": [{"label": l, "value": v, "threshold": th, "hit": bool(hit)}
+                          for l, v, th, hit in items]}
+
+    scenarios = [
+        scored("炼厂复产", "成品油供应恢复；复产炼厂会多买原油，对油价偏中性甚至偏多",
+               [("馏分油裂解 20 日", f"{dist_d20:+.1f} 美元" if dist_d20 is not None else "—",
+                 "< 0（裂解收窄）", dist_d20 is not None and dist_d20 < 0),
+                ("馏分油库存 4 周", f"{dist_m4:+.1f}%" if dist_m4 is not None else "—",
+                 "> 0（累库）", dist_m4 is not None and dist_m4 > 0),
+                ("炼厂投入 4 周", f"{ref_m4:+.1f}%" if ref_m4 is not None else "—",
+                 "> 0（多投料）", ref_m4 is not None and ref_m4 > 0)]),
+        scored("原油供应增加", "近端宽松：库存累积而炼厂未同步多买",
+               [("商业原油库存 4 周", f"{crude_m4:+.1f}%" if crude_m4 is not None else "—",
+                 "> 0（累库）", crude_m4 is not None and crude_m4 > 0),
+                ("商业原油库存 同比", f"{crude_yoy:+.1f}%" if crude_yoy is not None else "—",
+                 "> 0（高于去年）", crude_yoy is not None and crude_yoy > 0),
+                ("炼厂投入 4 周", f"{ref_m4:+.1f}%" if ref_m4 is not None else "—",
+                 "≤ 0（需求没跟上）", ref_m4 is not None and ref_m4 <= 0)]),
+        scored("终端需求转弱", "成品油累库 + 裂解走弱 + 炼厂降负，压力向上游传导",
+               [("汽油库存 4 周", f"{gas_m4:+.1f}%" if gas_m4 is not None else "—",
+                 "> 0（累库）", gas_m4 is not None and gas_m4 > 0),
+                ("馏分油库存 4 周", f"{dist_m4:+.1f}%" if dist_m4 is not None else "—",
+                 "> 0（累库）", dist_m4 is not None and dist_m4 > 0),
+                ("炼厂投入 4 周", f"{ref_m4:+.1f}%" if ref_m4 is not None else "—",
+                 "< 0（降负）", ref_m4 is not None and ref_m4 < 0)]),
+    ]
+    ranked = sorted(scenarios, key=lambda x: -x["score"])
+    if ranked[0]["score"] >= 2 and (len(ranked) == 1 or ranked[0]["score"] > ranked[1]["score"]):
+        verdict = {"code": ranked[0]["name"], "label": ranked[0]["name"] + "（多数条件成立）",
+                   "desc": ranked[0]["desc"]}
+    else:
+        verdict = {"code": "mixed", "label": "信号混合或不足",
+                   "desc": "三类情形均未达到 2/3 条件，按「只观察」处理；不要用单一价格变化替代实物验证。"}
+
+    return {
+        "as_of": wti[-1][0],
+        "price": price,
+        "crack": crack,
+        "inventories": inv,
+        "inventory_dates": {k: (v[-1][0] if v else None) for k, v in raw.items()},
+        "scenarios": scenarios,
+        "verdict": verdict,
+        "gaps": [
+            "新加坡 10ppm 柴油对 Dubai 裂解：无免费源（Platts/MOPS 付费）",
+            "Dubai 近月−次月月差：需分月期货曲线，免费源只有连续合约",
+            "中东对亚洲装船/到港量：Kpler/Vortexa 付费，EIA 仅覆盖美国口径",
+            "ICE 欧洲低硫柴油裂解：需 ICE 授权，本站以美国 HO 裂解近似，不可直接对比",
+            "战争险保费与霍尔木兹通行量：无公开日频序列",
+        ],
+        "note": ("价格与裂解为日频（Yahoo 连续合约，判断当日涨跌用 d1，不用相邻快照价格相减）；"
+                 "库存/炼厂投入为 EIA 周度（周三或周四发布，滞后于价格 5–9 天）。"
+                 "三情形为「把文字假设转成可观测字段」的规则，不是预测。"),
+    }
+
 def build_shock_block(snap: dict) -> dict | None:
     """冲击诊断：用跨资产签名区分「衰退交易 / 恐慌交易 / 结构性去AI」。
     评分是启发式阈值（来自历史冲击对照 + 理论方向），用于每日监控，不作预测。"""
@@ -1240,7 +1496,8 @@ def main() -> int:
     all_tickers = ([s for s, _, _ in INDICES] + [s for s, _, _ in CROSS]
                    + [s for s, _ in SECTORS] + [s for s, _ in MAG7] + LIQ_TICKERS
                    + [t for _, members in WATCHLIST.values() for t, _ in members]
-                   + [s for _, members in AI_THEMES.values() for s, _ in members])
+                   + [s for _, members in AI_THEMES.values() for s, _ in members]
+                   + ETF_RATIO_TICKERS)
     for sym in sorted(set(all_tickers)):
         series[sym] = yahoo_daily(sym)
         time.sleep(0.25)
@@ -1425,6 +1682,24 @@ def main() -> int:
     inflation = build_inflation_block()
     if inflation is None:
         notes.append("通胀与实际利率：FRED/Yahoo 序列不可用，显示「—」")
+    etf_ratios = None
+    try:
+        etf_ratios = build_etf_ratios(series)
+        if etf_ratios and etf_ratios.get("missing"):
+            notes.append("ETF 比值：样本不足 " + "、".join(etf_ratios["missing"]))
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"ETF 比值：{e}")
+    oil = None
+    try:
+        oil = build_oil_block(series)
+        if oil is None:
+            notes.append("原油：WTI 序列不可用，原油板块显示「—」")
+        elif len(oil.get("inventories") or []) < len(EIA_SERIES):
+            got = [x["key"] for x in oil.get("inventories") or []]
+            miss = [k for k in EIA_SERIES if k not in got]
+            notes.append(f"原油：EIA 周度序列缺 {', '.join(miss)}，对应行留空")
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"原油：{e}")
 
     watch_syms = ({s for s, _ in MAG7}
                   | {s for _, members in AI_THEMES.values() for s, _ in members}
@@ -1460,6 +1735,8 @@ def main() -> int:
         "breadth": breadth,
         "valuation": valuation,
         "inflation": inflation,
+        "etf_ratios": etf_ratios,
+        "oil": oil,
         "events": {"window": [today,
                               (anchor + timedelta(days=14)).strftime("%Y-%m-%d")],
                    "items": events,
