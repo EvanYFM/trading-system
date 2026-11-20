@@ -640,7 +640,7 @@ def build_valuation(real10: float | None) -> dict | None:
         return {"pe": round(pe, 2), "pe_date": pts[-1][0], "pe_pct10y": pctl,
                 "earnings_yield": ey, "real10": real10, "erp_vs_real": erp,
                 "hist": [{"date": d, "pe": round(v, 2)} for d, v in pts[-120:]],
-                "note": "标普500 滚动 PE（multpl 月度，含 † 标注为估算值）；ERP = 盈利收益率 − 10Y 实际利率"}
+                "note": "标普500 滚动 PE（multpl 月度，含 † 标注为估算值）；估值利差 = 盈利收益率 − 10Y 实际利率（按公式命名，非预期超额回报；十年分位主要来自月度 PE）"}
     except Exception as e:  # noqa: BLE001
         print(f"  [warn] valuation: {e}", flush=True)
         return None
@@ -1088,6 +1088,77 @@ def build_oil_block(series: dict[str, list[tuple[str, float]]] | None = None) ->
                  "三情形为「把文字假设转成可观测字段」的规则，不是预测。"),
     }
 
+def classify_structural(spx_d1: float | None, ai_rel: float | None, spread: float | None,
+                        non_ai_d1: float | None, hy_oas: float | None) -> dict:
+    """结构性去AI 判定（2026-11-20 重写，审计 P0-1）。
+
+    旧实现把 4 项等权计分，其中「非AI 未同步崩」「HY OAS 未确认」是否定性**背景条件**，
+    与「抛压集中在 AI/权重」没有识别力：市场只要温和下跌、信用稳定就自动满足 2 项，
+    2/4 = 0.5 越过 0.4 阈值后被标为「多数确认」。实测 2026-11-06 至 11-19 连续 11 份
+    快照都输出该标签，其中 11-09（广度 84.3%）、11-11（AI 链跑赢 4.00pp）是上涨日。
+
+    新规则：直接证据计分，背景条件只作约束，上涨日不参评。
+      D1 AI 链 − 标普 ≤ −2.0pp        （抛压落在 AI 链）
+      D2 等权 − 标普 ≥ +0.5pp          （抛压落在权重，多数个股抗跌）
+      C1 非AI 链当日 ≥ −3%             （跌的不是全市场）
+      C2 HY OAS < 3.6%                 （信用未确认衰退）
+    直接证据 0 项 → 不参评（na）；背景 0 项 → 不参评（应由全面避险/衰退处理）。
+    """
+    if spx_d1 is None:
+        return {"code": "na", "direct": 0, "context": 0, "reason": "缺指数收益，不参评"}
+    if spx_d1 >= 0:
+        return {"code": "na", "direct": 0, "context": 0,
+                "reason": f"指数当日 {spx_d1:+.2f}%（非下跌日），结构性去AI 不参评"}
+    direct = int(ai_rel is not None and ai_rel <= -2.0) + int(spread is not None and spread >= 0.5)
+    context = int(non_ai_d1 is not None and non_ai_d1 >= -3.0) + int(hy_oas is not None and hy_oas < 3.6)
+    if direct == 0:
+        return {"code": "na", "direct": 0, "context": context,
+                "reason": "AI 链未跑输、等权未显著抗跌——两项直接证据均不成立"}
+    if context == 0:
+        return {"code": "na", "direct": direct, "context": 0,
+                "reason": "AI/权重领跌但非AI 与信用同步恶化，应按全面避险或衰退处理"}
+    if direct == 2 and context == 2:
+        return {"code": "structural", "direct": 2, "context": 2,
+                "label": "结构性去AI（直接证据充分）",
+                "desc": "AI 链跑输且等权抗跌，同时非AI 与信用未同步恶化"}
+    return {"code": "structural-partial", "direct": direct, "context": context,
+            "label": "结构性去AI（部分证据）",
+            "desc": f"直接证据 {direct}/2、背景 {context}/2——方向成立但未同时满足，不称「多数确认」"}
+
+def compose_shock_verdict(score: dict, struct: dict, breadth_shape: str) -> dict:
+    """把三类证据合成为最终标签（纯函数，2026-11-20 从 build_shock_block 抽出）。
+
+    抽出原因：历史快照的 shock 需要按同一套规则回放修复，若逻辑只写在取数流程里，
+    回放脚本就得复制一遍判定，两处会漂移。
+    """
+    total = {"recession": 5, "panic": 5}
+    cands = []
+    for k in ("recession", "panic"):
+        r = score.get(k, 0) / total[k]
+        if r >= 0.6:
+            cands.append((k, r, 2))
+        elif r >= 0.4:
+            cands.append((k, r, 1))
+    if struct.get("code") == "structural":
+        cands.append(("structural", 0.9, 3))
+    elif struct.get("code") == "structural-partial":
+        cands.append(("structural", 0.5, 1))
+    cands.sort(key=lambda x: (x[2], x[1]), reverse=True)
+    if not cands:
+        return {"code": "unclear", "label": "无明确冲击签名",
+                "desc": f"衰退/恐慌/结构性三类模板均无足够证据；当日广度形态：{breadth_shape}"}
+    if cands[0][0] == "recession":
+        ok = cands[0][2] == 2
+        return {"code": "recession", "label": f"衰退交易（{'多数确认' if ok else '部分证据'}）",
+                "desc": f"利率、商品与信用 {score.get('recession', 0)}/5 项同向，"
+                        f"需求转弱{'已获多数确认' if ok else '尚未获多数确认'}"}
+    if cands[0][0] == "panic":
+        ok = cands[0][2] == 2
+        return {"code": "panic", "label": f"恐慌/流动性冲击（{'多数确认' if ok else '部分证据'}）",
+                "desc": f"美元、黄金与资金价格 {score.get('panic', 0)}/5 项出现被迫平仓特征"}
+    return {"code": "structural", "label": struct["label"], "desc": struct["desc"],
+            "grade": "sufficient" if struct.get("code") == "structural" else "partial"}
+
 def build_shock_block(snap: dict) -> dict | None:
     """冲击诊断：用跨资产签名区分「衰退交易 / 恐慌交易 / 结构性去AI」。
     评分是启发式阈值（来自历史冲击对照 + 理论方向），用于每日监控，不作预测。"""
@@ -1137,40 +1208,46 @@ def build_shock_block(snap: dict) -> dict | None:
             (v.get("vix") or 0) >= 28 and (v.get("term") or 0) >= 2)
         add("panic", "VVIX", f"{v.get('vvix')}" if v.get("vvix") is not None else "—", "≥140",
             (v.get("vvix") or 0) >= 140, (v.get("vvix") or 0) >= 125)
-        add("panic", "SOFR−IORB", f"{(L.get('funding') or {}).get('sofr_iorb_bp')}bp", "≥ +10bp",
-            ((L.get("funding") or {}).get("sofr_iorb_bp") or 0) >= 10,
-            ((L.get("funding") or {}).get("sofr_iorb_bp") or 0) >= 6)
+        fnd = L.get("funding") or {}
+        sob = fnd.get("sofr_iorb_bp")
+        sob_val = (f"{sob}bp" if sob is not None else
+                   f"—（{fnd.get('sofr', {}).get('date')} / {fnd.get('iorb', {}).get('date')} 不同日，不作差）")
+        add("panic", "SOFR−IORB", sob_val, "≥ +10bp（同日）",
+            sob is not None and sob >= 10, sob is not None and sob >= 6)
 
-        # 结构性去AI
+        # 结构性去AI（2026-11-20 重写）：前两项是直接证据，后两项是背景约束、不计分
         ai_rel = ai.get("vs_spx_d1")
-        add("structural", "AI 链 − 标普", f"{ai_rel:+.2f}pp" if ai_rel is not None else "—", "≤ −3pp",
-            ai_rel is not None and ai_rel <= -3, ai_rel is not None and ai_rel <= -2)
-        add("structural", "等权 − 标普", f"{(ix.get('spread') or 0):+.2f}pp", "≥ +1pp",
-            (ix.get("spread") or 0) >= 1, (ix.get("spread") or 0) >= 0.5)
-        add("structural", "非AI 链当日", f"{(nonai.get('basket_d1') or 0):+.2f}%", "≥ −3%（未同步崩）",
+        add("structural", "AI 链 − 标普", f"{ai_rel:+.2f}pp" if ai_rel is not None else "—", "≤ −2pp（直接）",
+            ai_rel is not None and ai_rel <= -2, ai_rel is not None and ai_rel <= -1)
+        add("structural", "等权 − 标普", f"{(ix.get('spread') or 0):+.2f}pp", "≥ +0.5pp（直接）",
+            (ix.get("spread") or 0) >= 0.5, (ix.get("spread") or 0) >= 0.2)
+        add("structural", "非AI 链当日（背景）", f"{(nonai.get('basket_d1') or 0):+.2f}%", "≥ −3%（未同步崩）",
             (nonai.get("basket_d1") or -9) >= -3, (nonai.get("basket_d1") or -9) >= -4)
-        add("structural", "HY OAS", f"{cr.get('hy_oas')}%", "<3.6%（信用未确认）",
+        add("structural", "HY OAS（背景）", f"{cr.get('hy_oas')}%", "<3.6%（信用未确认）",
             (cr.get("hy_oas") or 9) < 3.6, (cr.get("hy_oas") or 9) < 3.8)
 
-        score = {"recession": 0, "panic": 0, "structural": 0}
+        score = {"recession": 0, "panic": 0}
         for it in items:
-            if it["status"] == "triggered":
+            if it["status"] == "triggered" and it["group"] in score:
                 score[it["group"]] += 1
-        total = {"recession": 5, "panic": 5, "structural": 4}
-        best = max(score, key=lambda k: score[k] / total[k])
-        ratio = score[best] / total[best]
-        if ratio < 0.4:
-            verdict = {"code": "unclear", "label": "无明确冲击", "desc": "三类模板均未获得多数确认"}
-        elif best == "recession":
-            verdict = {"code": "recession", "label": "衰退交易（多数确认）", "desc": "利率、商品与信用同向确认需求转弱"}
-        elif best == "panic":
-            verdict = {"code": "panic", "label": "恐慌/流动性冲击（多数确认）", "desc": "美元、黄金与资金价格出现被迫平仓特征"}
-        else:
-            verdict = {"code": "structural", "label": "结构性去AI（多数确认）", "desc": "跌幅集中于 AI/权重，信用与利率未确认衰退"}
+        total = {"recession": 5, "panic": 5}
+        struct = classify_structural(ix.get("spx_d1"), ai.get("vs_spx_d1"), ix.get("spread"),
+                                     nonai.get("basket_d1"), cr.get("hy_oas"))
+        score["structural"] = struct["direct"]
+        total["structural"] = 2
+        breadth_shape = (snap.get("structure") or {}).get("regime", {}).get("label") or "—"
+        verdict = compose_shock_verdict(score, struct, breadth_shape)
         regime = (snap.get("structure") or {}).get("regime") or {}
         return {"scores": score, "totals": total, "verdict": verdict, "items": items,
+                "evidence": {
+                    "direct": struct["direct"], "context": struct["context"],
+                    "scope": "structural 仅计直接证据（AI 相对收益 / 等权价差，满分 2）；"
+                             "非AI 与信用为背景约束，不计分也不单独构成标签",
+                    "reason": struct.get("reason", ""),
+                },
                 "breadth_shape": regime.get("label"),
-                "note": "评分为启发式阈值，仅用于每日监控与升级判断，不构成预测；阈值来自历史冲击对照（2020 疫情、2023 SVB、2024 套息、2025 解放日、2011 降级）。"}
+                "note": "评分为启发式阈值，仅用于每日监控与升级判断，不构成预测；阈值来自历史冲击对照（2020 疫情、2023 SVB、2024 套息、2025 解放日、2011 降级）。"
+                        "「多数确认」只用于 5 项中 ≥3 项的衰退/恐慌；结构性须有直接证据才成立。"}
     except Exception as e:  # noqa: BLE001
         print(f"  [warn] shock: {e}", flush=True)
         return None
@@ -1285,13 +1362,24 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     vix3m = fred_series("VXVCLS", 30)
 
     sofr_v, iorb_v = last_v(sofr), last_v(iorb)
+    sofr_d = sofr[-1][0] if sofr else None
+    iorb_d = iorb[-1][0] if iorb else None
+    # 2026-11-20 修正（审计 P0-2）：SOFR 与 IORB 的发布节奏不同（SOFR 通常 T+1，
+    # IORB 可领先到当日），各取末点会拼出**跨日利差**——实测 20261119 快照用
+    # SOFR 11-18 对 IORB 11-20 仍输出 0.0bp，正文还写成「SOFR 3.90 对 IORB 3.90 为 0bp」。
+    # 现仅在同一观测日计算；不同日一律置空并标 date_mismatch，正文不得写成一个数。
+    same_day = bool(sofr_d and iorb_d and sofr_d == iorb_d)
     funding = {
-        "sofr": {"value": sofr_v, "date": sofr[-1][0] if sofr else None,
+        "sofr": {"value": sofr_v, "date": sofr_d,
                  "chg20_bp": None if chg_v(sofr, 20) is None else round(chg_v(sofr, 20) * 100, 1)},
         "effr": {"value": last_v(effr), "date": effr[-1][0] if effr else None},
-        "iorb": {"value": iorb_v, "date": iorb[-1][0] if iorb else None},
+        "iorb": {"value": iorb_v, "date": iorb_d},
         "sofr_iorb_bp": round((sofr_v - iorb_v) * 100, 1)
-                        if (sofr_v is not None and iorb_v is not None) else None,
+                        if (same_day and sofr_v is not None and iorb_v is not None) else None,
+        "sofr_iorb_basis": {
+            "same_day": same_day, "a_date": sofr_d, "b_date": iorb_d,
+            "note": "" if same_day else f"SOFR {sofr_d} 与 IORB {iorb_d} 不同日，不作差",
+        },
     }
 
     balances, net_hist = None, []
@@ -1778,8 +1866,42 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             print(f"  [warn] rules_calls: {e}", flush=True)
 
-    (snap_dir / f"{date_key}.json").write_text(
+    # 2026-11-20（审计 P0-2）：冻结首次发布版本。同一交易日的快照会被重建（新增字段、
+    # 修订收盘价），而研判正文可能仍引用旧值（实见 11-18 快照 10:48 重建后 WTI 由
+    # −4.79% 修订为 −4.26%，正文未同步）。历史信号只能引用当时已发布的版本，
+    # 故首次版单独存于 snapshots/first/，主文件只追加 revisions 记录、不覆盖冻结副本。
+    snap_path = snap_dir / f"{date_key}.json"
+    first_dir = snap_dir / "first"
+    frozen = first_dir / f"{date_key}.json"
+    revisions: list[dict] = []
+    if snap_path.exists():
+        prev_raw = snap_path.read_text(encoding="utf-8")
+        if not frozen.exists():
+            first_dir.mkdir(parents=True, exist_ok=True)
+            frozen.write_text(prev_raw, encoding="utf-8")
+        try:
+            prev = json.loads(prev_raw)
+        except Exception:  # noqa: BLE001
+            prev = {}
+        revisions = list(prev.get("revisions") or [])
+        revisions.append({
+            "at": datetime.now(CN_TZ).isoformat(timespec="seconds"),
+            "kind": "rebuild",
+            "previous_generated_at": prev.get("generated_at"),
+            "added_fields": sorted(set(snapshot) - set(prev)),
+            "dropped_fields": sorted(set(prev) - set(snapshot)),
+            "note": "首次发布版见 snapshots/first/；仅记录结构变化，不含逐字段 diff",
+        })
+        snapshot["first_published_at"] = prev.get("first_published_at") or prev.get("generated_at")
+    else:
+        snapshot["first_published_at"] = snapshot.get("generated_at")
+    snapshot["revisions"] = revisions
+
+    snap_path.write_text(
         json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    if not frozen.exists():
+        first_dir.mkdir(parents=True, exist_ok=True)
+        frozen.write_text(snap_path.read_text(encoding="utf-8"), encoding="utf-8")
 
     dates = sorted((p.stem for p in snap_dir.glob("*.json")), reverse=True)
     meta_path.write_text(json.dumps(
