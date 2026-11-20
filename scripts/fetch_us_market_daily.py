@@ -2083,9 +2083,25 @@ def main() -> int:
         frozen.write_text(snap_path.read_text(encoding="utf-8"), encoding="utf-8")
 
     dates = sorted((p.stem for p in snap_dir.glob("*.json")), reverse=True)
+
+    # 信号存档与结算（2026-11-20）：把当日研判与后续收益对齐，供 benchmark 检验（审计第三节）。
+    # 只读快照里已发布的 calls，不用事后重算的判定，避免前视污染。
+    sig_stats = None
+    try:
+        from build_us_market_signal_log import build_signal_log
+        log = build_signal_log(snap_dir, out_dir / "signal-log.json")
+        sig_stats = log.get("stats")
+        st = sig_stats or {}
+        print(f"  信号存档：{st.get('total_records')} 条（已结算 {st.get('settled_records')} 条）", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] signal log: {e}", flush=True)
+
+    # 统计随 meta 发布，前端不必为一个小表额外发请求；逐条明细仍在 signal-log.json
     meta_path.write_text(json.dumps(
-        {"generatedAt": datetime.now(CN_TZ).isoformat(timespec="seconds"), "dates": dates},
+        {"generatedAt": datetime.now(CN_TZ).isoformat(timespec="seconds"), "dates": dates,
+         "signalStats": sig_stats},
         ensure_ascii=False), encoding="utf-8")
+
     print(json.dumps({"ok": True, "date": date_key, "dates": len(dates),
                       "notes": len(notes)}, ensure_ascii=False), flush=True)
     return 0
