@@ -107,6 +107,15 @@ EIA_SERIES = {
     "distillate": ("WDISTUS1w", "馏分油库存", "千桶"),
     "refinery": ("WCRRIUS2w", "炼厂原油净投入", "千桶/日"),
 }
+# 2026-11-20（审计 P2-6）：只看库存与投入无法区分「检修季结束」「供应恢复」「需求走弱」——
+# 库存累积可能是供应过剩（需求稳），也可能是需求下滑。补两条直接证据：
+#   开工率（供给端的复产程度）与 product supplied（EIA 口径的隐含需求）。
+EIA_FLOW_SERIES = {
+    "utilization": ("WPULEUS3w", "炼厂开工率", "%"),
+    "gasoline_supplied": ("WGFUPUS2w", "汽油隐含需求", "千桶/日"),
+    "distillate_supplied": ("WDIUPUS2w", "馏分油隐含需求", "千桶/日"),
+}
+EIA_ALL = {**EIA_SERIES, **EIA_FLOW_SERIES}
 STYLE_GROUPS = {  # 风格三组（等权，成分来自 11 只 SPDR）
     "defensive": ("防御（必需消费/公用/医疗/地产）", ["XLP", "XLU", "XLV", "XLRE"]),
     "cyclical": ("周期（工业/材料/能源/金融）", ["XLI", "XLB", "XLE", "XLF"]),
@@ -999,7 +1008,7 @@ def _eia_weekly(key: str) -> list[tuple[str, float]]:
     走 eia.gov 的 hist_xls 静态文件（无需 API key）。FRED 已不再分发这些库存序列
     （2026-11-19 实测 WCESTUS1/WGTSTUS1 返回 series does not exist）。
     """
-    code = EIA_SERIES[key][0]
+    code = EIA_ALL[key][0]
     try:
         raw = http_get(f"https://www.eia.gov/dnav/pet/hist_xls/{code}.xls")
         import xlrd  # vendor
@@ -1113,8 +1122,34 @@ def build_oil_block(series: dict[str, list[tuple[str, float]]] | None = None) ->
             "spark": [round(v / scale, 1) for _, v in ser[-20:]],
         })
 
+    # 炼厂运行与隐含需求（2026-11-20，审计 P2-6）：库存无法区分「供应过剩」与「需求走弱」，
+    # 这两组数据才行——开工率看供给端复产程度，product supplied 看终端消费。
+    flow = []
+    for key, (code, name, unit) in EIA_FLOW_SERIES.items():
+        ser = _eia_weekly(key)
+        if not ser:
+            continue
+        last_d, last_v = ser[-1]
+        prev4 = ser[-5][1] if len(ser) >= 5 else None
+        year_ago = ser[-53][1] if len(ser) >= 53 else None
+        per_day = unit == "千桶/日"
+        flow.append({
+            "key": key, "name": name, "date": last_d,
+            "unit": "百万桶/日" if per_day else unit,
+            "value": round(last_v / 1000, 2) if per_day else round(last_v, 1),
+            "m4": pct(last_v, prev4), "yoy": pct(last_v, year_ago),
+            "dev5y": _seasonal_dev(ser),
+            "spark": [round(v / 1000, 2) if per_day else round(v, 1) for _, v in ser[-20:]],
+        })
+
     def g(key: str, field: str):
         for x in inv:
+            if x["key"] == key:
+                return x.get(field)
+        return None
+
+    def g2(key: str, field: str):
+        for x in flow:
             if x["key"] == key:
                 return x.get(field)
         return None
@@ -1122,6 +1157,9 @@ def build_oil_block(series: dict[str, list[tuple[str, float]]] | None = None) ->
     dist_d20 = crack["distillate"]["d20"]
     gas_m4, dist_m4 = g("gasoline", "m4"), g("distillate", "m4")
     crude_m4, crude_yoy, ref_m4 = g("crude", "m4"), g("crude", "yoy"), g("refinery", "m4")
+    util_m4 = g2("utilization", "m4")
+    _sup = [x for x in (g2("gasoline_supplied", "m4"), g2("distillate_supplied", "m4")) if x is not None]
+    supply_m4 = round(sum(_sup) / len(_sup), 1) if _sup else None
 
     def scored(name: str, desc: str, items: list[tuple[str, str, str, bool]]) -> dict:
         return {"name": name, "desc": desc, "score": sum(1 for *_, hit in items if hit),
@@ -1135,7 +1173,9 @@ def build_oil_block(series: dict[str, list[tuple[str, float]]] | None = None) ->
                 ("馏分油库存 4 周", f"{dist_m4:+.1f}%" if dist_m4 is not None else "—",
                  "> 0（累库）", dist_m4 is not None and dist_m4 > 0),
                 ("炼厂投入 4 周", f"{ref_m4:+.1f}%" if ref_m4 is not None else "—",
-                 "> 0（多投料）", ref_m4 is not None and ref_m4 > 0)]),
+                 "> 0（多投料）", ref_m4 is not None and ref_m4 > 0),
+                ("炼厂开工率 4 周", f"{util_m4:+.1f}%" if util_m4 is not None else "—",
+                 "> 0（复产）", util_m4 is not None and util_m4 > 0)]),
         scored("原油供应增加", "近端宽松：库存累积而炼厂未同步多买",
                [("商业原油库存 4 周", f"{crude_m4:+.1f}%" if crude_m4 is not None else "—",
                  "> 0（累库）", crude_m4 is not None and crude_m4 > 0),
@@ -1149,21 +1189,28 @@ def build_oil_block(series: dict[str, list[tuple[str, float]]] | None = None) ->
                 ("馏分油库存 4 周", f"{dist_m4:+.1f}%" if dist_m4 is not None else "—",
                  "> 0（累库）", dist_m4 is not None and dist_m4 > 0),
                 ("炼厂投入 4 周", f"{ref_m4:+.1f}%" if ref_m4 is not None else "—",
-                 "< 0（降负）", ref_m4 is not None and ref_m4 < 0)]),
+                 "< 0（降负）", ref_m4 is not None and ref_m4 < 0),
+                ("成品油隐含需求 4 周", f"{supply_m4:+.1f}%" if supply_m4 is not None else "—",
+                 "< 0（需求走弱）", supply_m4 is not None and supply_m4 < 0)]),
     ]
-    ranked = sorted(scenarios, key=lambda x: -x["score"])
-    if ranked[0]["score"] >= 2 and (len(ranked) == 1 or ranked[0]["score"] > ranked[1]["score"]):
-        verdict = {"code": ranked[0]["name"], "label": ranked[0]["name"] + "（多数条件成立）",
-                   "desc": ranked[0]["desc"]}
+    # 各情形条件数不同（4/3/4），统一要求「≥2 条且占该情形 ≥60%」，
+    # 避免 2/4 与 2/3 被当成同等证据强度
+    ranked = sorted(scenarios, key=lambda x: -x["score"] / len(x["items"]))
+    top = ranked[0]
+    if (top["score"] >= 2 and top["score"] / len(top["items"]) >= 0.6
+            and (len(ranked) == 1 or top["score"] / len(top["items"]) > ranked[1]["score"] / len(ranked[1]["items"]))):
+        verdict = {"code": top["name"], "label": top["name"] + "（多数条件成立）",
+                   "desc": top["desc"]}
     else:
         verdict = {"code": "mixed", "label": "信号混合或不足",
-                   "desc": "三类情形均未达到 2/3 条件，按「只观察」处理；不要用单一价格变化替代实物验证。"}
+                   "desc": "三类情形均未达到「≥2 条且占 60%」，按「只观察」处理；不要用单一价格变化替代实物验证。"}
 
     return {
         "as_of": wti[-1][0],
         "price": price,
         "crack": crack,
         "inventories": inv,
+        "refinery_ops": flow,
         "inventory_dates": {k: (v[-1][0] if v else None) for k, v in raw.items()},
         "scenarios": scenarios,
         "verdict": verdict,
@@ -1175,8 +1222,11 @@ def build_oil_block(series: dict[str, list[tuple[str, float]]] | None = None) ->
             "战争险保费与霍尔木兹通行量：无公开日频序列",
         ],
         "note": ("价格与裂解为日频（Yahoo 连续合约，判断当日涨跌用 d1，不用相邻快照价格相减）；"
-                 "库存/炼厂投入为 EIA 周度（周三或周四发布，滞后于价格 5–9 天）。"
-                 "三情形为「把文字假设转成可观测字段」的规则，不是预测。"),
+                 "库存/炼厂投入/开工率/隐含需求为 EIA 周度（周三或周四发布，滞后于价格 5–9 天）。"
+                 "三情形为「把文字假设转成可观测字段」的规则，不是预测：各情形条件数 4/3/4，"
+                 "判定要求「≥2 条且占该情形 ≥60%」。"
+                 "库存累积本身区分不了「供应过剩」与「需求走弱」，必须同时看 refinery_ops："
+                 "开工率升=复产（供给端），隐含需求降=需求走弱（消费端）。"),
     }
 
 def classify_structural(spx_d1: float | None, ai_rel: float | None, spread: float | None,
@@ -1439,6 +1489,33 @@ def fetch_put_call() -> dict | None:
         print(f"  [warn] CBOE put/call: {e}", flush=True)
         return None
 
+def compute_credit_equity_compare(hy: list[tuple[str, float]],
+                                  spx: list[tuple[str, float]],
+                                  windows: tuple[int, ...] = (1, 5, 20)) -> dict:
+    """同一窗口对比 HY OAS 与 SPX 的变动（2026-11-20，审计 P1-5）。
+
+    背景：11-18 研判用「HY OAS 两日 +20bp」对「SPX 单日 −0.23%」并称背离——
+    两者窗口不同，不构成背离。此处把两者按**同一窗口**成对输出，并分别标注数据日
+    （HY OAS 来自 FRED，通常滞后 SPX 一个交易日）。
+    """
+    out = []
+    for n in windows:
+        if len(hy) <= n or len(spx) <= n:
+            continue
+        out.append({
+            "n": n,
+            "hy_bp": round((hy[-1][1] - hy[-1 - n][1]) * 100, 1),
+            "spx_pct": pct(spx[-1][1], spx[-1 - n][1]),
+            "hy_window": [hy[-1 - n][0], hy[-1][0]],
+            "spx_window": [spx[-1 - n][0], spx[-1][0]],
+            "same_dates": hy[-1][0] == spx[-1][0] and hy[-1 - n][0] == spx[-1 - n][0],
+        })
+    return {
+        "windows": out,
+        "note": ("成对同窗口对比；HY OAS 来自 FRED，通常滞后 SPX 一个交易日，两端日期已分别标注。"
+                 "不同窗口（如 HY 两日 +20bp 对 SPX 单日 −0.23%）不得直接相减或称为背离。"),
+    }
+
 def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
                     mkt: dict[str, list[tuple[str, float]]]) -> dict:
     """美元流动性与风险偏好：资金价格 / 数量 / 信用 / 波动 / 风格轮动。"""
@@ -1586,6 +1663,7 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
         "credit": {"hy_oas": last_v(hy),
                    "hy_oas_chg20": None if chg_v(hy, 20) is None else round(chg_v(hy, 20) * 100, 1),
                    "date": hy[-1][0] if hy else None},
+        "credit_equity_compare": compute_credit_equity_compare(hy, mkt.get("^GSPC") or []),
         "vol": {"move": (mkt.get("^MOVE") or [(None, None)])[-1][1],
                 "vix": vix_val, "vix_date": vix_date,
                 "vix3m": vix3m_val, "vix3m_date": vix3m_date, "vix3m_src": vix3m_src,

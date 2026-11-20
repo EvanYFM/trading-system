@@ -125,5 +125,49 @@ class BreadthCrossDayTests(unittest.TestCase):
         self.assertFalse(b["cross_day"]["comparable"])
 
 
+class CreditEquityCompareTests(unittest.TestCase):
+    """审计 P1-5：HY OAS 与 SPX 必须同窗口对比，且分别标注数据日。"""
+
+    def test_pairs_same_window_and_labels_dates(self):
+        hy = [("2026-11-13", 3.23), ("2026-11-16", 3.34), ("2026-11-17", 3.43), ("2026-11-18", 3.47)]
+        spx = [("2026-11-13", 7400.0), ("2026-11-16", 7320.0), ("2026-11-17", 7330.0), ("2026-11-18", 7175.83)]
+        r = us.compute_credit_equity_compare(hy, spx, windows=(1, 5))
+        self.assertEqual(len(r["windows"]), 1)          # 5 日窗口数据不足，不输出半截
+        w = r["windows"][0]
+        self.assertEqual(w["n"], 1)
+        self.assertAlmostEqual(w["hy_bp"], 4.0, places=1)
+        self.assertAlmostEqual(w["spx_pct"], -2.10, places=2)
+        self.assertTrue(w["same_dates"])
+        self.assertIn("不得直接相减", r["note"])
+
+    def test_flags_lagged_dates(self):
+        # FRED 的 HY OAS 常滞后 SPX 一日：日期不同必须显式标出，不能当成同日对比
+        hy = [("2026-11-17", 3.43), ("2026-11-18", 3.47)]
+        spx = [("2026-11-18", 7330.0), ("2026-11-19", 7175.83)]
+        w = us.compute_credit_equity_compare(hy, spx, windows=(1,))["windows"][0]
+        self.assertFalse(w["same_dates"])
+        self.assertEqual(w["hy_window"], ["2026-11-17", "2026-11-18"])
+        self.assertEqual(w["spx_window"], ["2026-11-18", "2026-11-19"])
+
+    def test_empty_series_yields_no_windows(self):
+        r = us.compute_credit_equity_compare([], [], windows=(1, 5, 20))
+        self.assertEqual(r["windows"], [])
+
+
+class OilFlowSeriesTests(unittest.TestCase):
+    """审计 P2-6：库存分不出「供应过剩」与「需求走弱」，需要开工率与隐含需求。"""
+
+    def test_flow_series_configured(self):
+        self.assertEqual(set(us.EIA_FLOW_SERIES),
+                         {"utilization", "gasoline_supplied", "distillate_supplied"})
+        for k, (code, _name, _unit) in us.EIA_FLOW_SERIES.items():
+            self.assertTrue(code.endswith("w"), f"{k} 应为周度序列（文件名带 w）")
+        self.assertEqual(us.EIA_FLOW_SERIES["utilization"][2], "%")
+
+    def test_all_codes_resolvable(self):
+        for k in list(us.EIA_SERIES) + list(us.EIA_FLOW_SERIES):
+            self.assertIn(k, us.EIA_ALL)
+
+
 if __name__ == "__main__":
     unittest.main()
