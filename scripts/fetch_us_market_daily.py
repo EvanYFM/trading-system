@@ -140,6 +140,25 @@ AI_THEMES = {  # AI 科技子主题（等权篮子）
 }
 FRED_KEY_FILE = WORKSPACE / "macro-workstation" / "config" / "fred_api_key.txt"
 
+# ---------------------------------------------------------------- 样本口径（2026-11-20 固定，审计 P1-4）
+# AI 篮子横跨两个 GICS 一级行业：semis/cloud 全在 XLK，infra 里 VST/CEG/GEV 是电力（XLU）。
+# 「AI 等权 − 市值加权 SPX」同时含行业、大小盘、权重方法与选股四类差异，
+# 拆解方式：vs_xlk 看科技风格，vs_sector_matched 剥离行业配置后剩下的选股效应。
+AI_POWER_NAMES = {"VST", "CEG", "GEV"}   # 属 XLU（公用事业/电力）
+
+# 离散度样本池：v1 只保留「个股 + 11 个 GICS 行业 ETF」。
+# 旧实现遍历 series 里所有非指数标的，池随取数清单漂移——2026-11-10 由 57 增至 58、
+# 11-18 加入 9 只 ETF 比值标的后增至 64，跨断点的 z2 计数与横截面标准差不可直接比较。
+# 剔除项：流动性代理（VIX/DXY/铜金/油）与 ETF 比值工具（SMH/SPY 之类）衡量的是
+# 比价或宏观变量，不是个股横截面分化，混进池会稀释离散度。
+DISPERSION_POOL_KEY = "fixed-v1-2026-11-20"
+DISPERSION_POOL = sorted(
+    {s for s, _ in MAG7}
+    | {s for _, members in AI_THEMES.values() for s, _ in members}
+    | {t for _, members in WATCHLIST.values() for t, _ in members}
+    | {s for s, _ in SECTORS}
+)
+
 # ---------------------------------------------------------------- HTTP
 def http_get(url: str, timeout: int = 20, retries: int = 2, ua: bool = True) -> bytes:
     last = None
@@ -382,6 +401,26 @@ def classify_regime(spx_d1: float | None, rsp_d1: float | None, spread: float | 
     label, desc = REGIME_LABELS[code]
     return {"code": code, "label": label, "desc": desc}
 
+def mark_breadth_cross_day(cur_b: dict, prev_b: dict | None, base_date: str | None) -> dict:
+    """标注广度口径是否跨日可比（2026-11-20，审计 P1-4）。
+
+    universe_key 变化（sp100 ↔ sp500）时，adv_ratio 与均线上方比例的跨日变化
+    不能解释为市场改善/恶化——95 只近似口径会高估广度约 5pp。
+    无可比基准时不动 cur_b，避免写出无意义的 comparable 字段。
+    """
+    if not prev_b:
+        return cur_b
+    pk, ck = prev_b.get("universe_key"), cur_b.get("universe_key")
+    same = bool(pk and ck and pk == ck)
+    cur_b["cross_day"] = {
+        "base_date": base_date,
+        "prev_universe_key": pk,
+        "cur_universe_key": ck,
+        "comparable": same,
+        "note": "" if same else f"口径由 {pk or '—'} 切换为 {ck or '—'}，广度读数的跨日变化不可直接比较",
+    }
+    return cur_b
+
 def build_structure(series: dict[str, list[tuple[str, float]]],
                     adv_ratio: float | None = None) -> dict:
     """结构判别：指数层 vs 宽度层，回答「全面避险」还是「结构性去AI」。
@@ -390,6 +429,7 @@ def build_structure(series: dict[str, list[tuple[str, float]]],
     缺失时退回纯价差规则。调用方必须在 build_breadth 之后调用本函数。"""
     spx = series.get("^GSPC", [])
     spx_d1 = ret_n(spx, 1)
+    spx20 = ret_n(spx, 20)
     rsp_d1 = ret_n(series.get("RSP", []), 1)
     spy_d1 = ret_n(series.get("SPY", []), 1)
     spread = round(rsp_d1 - spy_d1, 2) if (rsp_d1 is not None and spy_d1 is not None) else None
@@ -399,23 +439,47 @@ def build_structure(series: dict[str, list[tuple[str, float]]],
     ai_d1s = [x for x in ai_d1s if x is not None]
     ai_d1 = round(sum(ai_d1s) / len(ai_d1s), 2) if ai_d1s else None
 
+    def basket_ret(members: list[str], n: int) -> float | None:
+        xs = [ret_n(series.get(s, []), n) for s in members]
+        xs = [x for x in xs if x is not None]
+        return round(sum(xs) / len(xs), 2) if xs else None
+
+    # 三层拆解（2026-11-20，审计 P1-4）：
+    #   vs_spx          市场比较（含行业、大小盘、权重方法、选股四类差异）
+    #   vs_xlk          科技风格基准
+    #   vs_sector_matched  按 AI 篮子的行业权重持有 XLK/XLU，剩下的才是选股效应
+    xlk_d1, xlu_d1 = ret_n(series.get("XLK", []), 1), ret_n(series.get("XLU", []), 1)
+    power = [s for s in ai_members if s in AI_POWER_NAMES]
+    w_power = round(len(power) / len(ai_members), 4) if ai_members else 0.0
+    sector_matched_d1 = (round(w_power * (xlu_d1 or 0) + (1 - w_power) * (xlk_d1 or 0), 2)
+                         if (xlk_d1 is not None and xlu_d1 is not None and ai_members) else None)
+    ai_d20 = basket_ret(ai_members, 20)
+    xlk_d20, xlu_d20 = ret_n(series.get("XLK", []), 20), ret_n(series.get("XLU", []), 20)
+    sector_matched_d20 = (round(w_power * (xlu_d20 or 0) + (1 - w_power) * (xlk_d20 or 0), 2)
+                          if (xlk_d20 is not None and xlu_d20 is not None and ai_members) else None)
+
     non_ai_d1s = [ret_n(series.get(s, []), 1) for s in NON_AI_SECTORS]
     non_ai_d1s = [x for x in non_ai_d1s if x is not None]
     non_ai_d1 = round(sum(non_ai_d1s) / len(non_ai_d1s), 2) if non_ai_d1s else None
 
     # 离散度：各标的当日涨跌 / 近20日日收益标准差 → z；统计 |z|≥2
-    universe, z2, d1s = [], 0, []
-    for sym, ser in series.items():
-        if sym.startswith("^") or len(ser) < 22:
+    # 2026-11-20：改为固定池（DISPERSION_POOL），不再遍历 series，避免池随取数清单漂移
+    universe, z2, d1s, pool_missing = [], 0, [], []
+    for sym in DISPERSION_POOL:
+        ser = series.get(sym) or []
+        if len(ser) < 22:
+            pool_missing.append(sym)
             continue
         rets = [pct(ser[i][1], ser[i - 1][1]) for i in range(len(ser) - 20, len(ser))]
         rets = [r for r in rets if r is not None]
         if len(rets) < 15:
+            pool_missing.append(sym)
             continue
         mean = sum(rets) / len(rets)
         sd = (sum((r - mean) ** 2 for r in rets) / max(len(rets) - 1, 1)) ** 0.5
         d1 = ret_n(ser, 1)
         if not sd or d1 is None:
+            pool_missing.append(sym)
             continue
         universe.append(sym)
         d1s.append(d1)
@@ -447,10 +511,37 @@ def build_structure(series: dict[str, list[tuple[str, float]]],
         "as_of": spx[-1][0] if spx else None,
         "index": {"spx_d1": spx_d1, "rsp_d1": rsp_d1, "spy_d1": spy_d1, "spread": spread,
                   "sector_up": sector_up, "sector_total": len(SECTORS)},
-        "ai_chain": {"basket_d1": ai_d1, "vs_spx_d1": ai_vs_spx},
+        "ai_chain": {
+            "basket_d1": ai_d1, "vs_spx_d1": ai_vs_spx,
+            "vs_xlk_d1": (round(ai_d1 - xlk_d1, 2) if (ai_d1 is not None and xlk_d1 is not None) else None),
+            "sector_matched_d1": sector_matched_d1,
+            "vs_sector_matched_d1": (round(ai_d1 - sector_matched_d1, 2)
+                                     if (ai_d1 is not None and sector_matched_d1 is not None) else None),
+            "basket_d20": ai_d20,
+            "sector_matched_d20": sector_matched_d20,
+            "vs_spx_d20": (round(ai_d20 - spx20, 2)
+                           if (ai_d20 is not None and spx20 is not None) else None),
+            "vs_xlk_d20": (round(ai_d20 - xlk_d20, 2)
+                           if (ai_d20 is not None and xlk_d20 is not None) else None),
+            "vs_sector_matched_d20": (round(ai_d20 - sector_matched_d20, 2)
+                                      if (ai_d20 is not None and sector_matched_d20 is not None) else None),
+            "industry_mix": {"XLK": round(1 - w_power, 4) if ai_members else None,
+                             "XLU": w_power if ai_members else None},
+            "note": ("三层拆解：vs_spx 是市场比较（同时含行业、大小盘、权重方法与选股差异）；"
+                     "vs_xlk 是科技风格基准；vs_sector_matched 按 AI 篮子行业权重持有 XLK/XLU，"
+                     "剩下的才是选股效应。篮子等权、指数市值加权，20 日收益为成员收益均值（未做再平衡）"),
+        },
         "non_ai": {"basket_d1": non_ai_d1},
-        "dispersion": {"cs_std": cs_std, "z2_count": z2, "universe": len(universe),
-                       "note": f"z≥2 与横截面标准差基于跟踪池 {len(universe)} 只，非全市场成分股"},
+        "dispersion": {
+            "cs_std": cs_std, "z2_count": z2, "universe": len(universe),
+            "pool_key": DISPERSION_POOL_KEY,
+            "pool_expected": len(DISPERSION_POOL),
+            "pool_missing": pool_missing,
+            "note": (f"z≥2 与横截面标准差基于固定池 {DISPERSION_POOL_KEY}"
+                     f"（{len(universe)}/{len(DISPERSION_POOL)} 只：MAG7 + AI 篮子 + 观察池 + 11 个 GICS 行业 ETF）。"
+                     "池版本固定后跨日可比；此前 57→58→64 的变动来自取数清单扩充（11-18 加入 9 只 ETF 比值标的），"
+                     "旧读数的跨日差异不可直接解释为分化变化"),
+        },
         "breadth_note": "RSP−SPY 仅为相对结构线索；个股广度见 breadth 段（涨跌家数、20/50/200 日均线上方占比、52 周新高新低），口径以其中 universe_label 为准",
         "regime": regime,
         "watchlist": watch,
@@ -1858,6 +1949,16 @@ def main() -> int:
                     }
         except Exception as e:  # noqa: BLE001
             print(f"  [warn] shock delta: {e}", flush=True)
+
+    # 广度跨日可比性（2026-11-20，审计 P1-4）：universe_key 变化时（sp100 ↔ sp500），
+    # adv_ratio 与均线上方比例的跨日变化不能解释为市场改善/恶化，必须显式标记。
+    try:
+        prev_files = [p for p in sorted(snap_dir.glob("*.json")) if p.stem < date_key]
+        if prev_files and snapshot.get("breadth"):
+            prev_b = (json.loads(prev_files[-1].read_text(encoding="utf-8")).get("breadth") or {})
+            mark_breadth_cross_day(snapshot["breadth"], prev_b, prev_files[-1].stem)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] breadth cross_day: {e}", flush=True)
 
     # 研判兜底：无人值守（如 GitHub Actions）时由规则模板生成，之后可被 LLM 版覆盖
     if args.calls_mode == "fallback" and not snapshot.get("calls"):
