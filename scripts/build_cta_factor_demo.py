@@ -331,13 +331,14 @@ def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], op
             signal = "中性"
 
         vol = realized_vol(closes)
+        coverage_pct = round(100 * denominator / sum(WEIGHTS.values()))
         rows.append({
             "symbol": symbol,
             "variety": item.get("variety") or symbol,
             "sector": item.get("sector") or "未分类",
             "score": score,
             "signal": signal,
-            "coverage": round(100 * denominator / sum(WEIGHTS.values())),
+            "coverage": coverage_pct,
             "close": (item.get("quote") or {}).get("close"),
             "changePct": change_pct,
             "amountSignal": flow_amount,
@@ -353,6 +354,14 @@ def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], op
                 "marginal": direction_label(factors["position"]),
                 "consistency": consistency_label(factors["trend"], factors["seat"]),
             },
+            # 榜单分层（2026-11-20 审计 P0-2）：覆盖率低到只剩趋势的品种
+            # 与多因子齐全的品种共用同一排名，会让「单因子强信号」抢走综合榜前列。
+            # EC +89/36%、SC −85/36% 都只有趋势因子，与 MA +40/90% 不可比。
+            "board": "single" if coverage_pct < 60 else "composite",
+            # 趋势与综合结论方向相反 = 正分主要来自席位/持仓/基差，需单独解读
+            "directionConflict": bool(
+                trend is not None and abs(score) >= 15 and trend * score < 0
+            ),
             "evidence": {
                 "trend": (
                     f"10日 {float(screenshot_ret10):+.1f}% / 20日 {float(screenshot_ret20):+.1f}%（同花顺截图）"

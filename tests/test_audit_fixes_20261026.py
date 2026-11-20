@@ -148,7 +148,8 @@ class TideQuadrantTests(unittest.TestCase):
                 "amountSignal": amount,
                 "marginalStructure": "多空同增",
             })
-        return build.build_tide(instruments)
+        # 2026-11-20 起 build_tide 返回 {buckets, exceptions, meta}，象限在 buckets 内
+        return build.build_tide(instruments)["buckets"]
 
     def test_quadrant_labels_use_seat_wording(self):
         labels = [b["label"] for b in self._tide()]

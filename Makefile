@@ -26,13 +26,13 @@ DEPLOY_DIR ?= ../futures-workstation-deploy2
 SEAT_ROWS_SOURCE ?= fiona
 AKSEAT_OUT_DIR ?= tmp/ak
 
-.PHONY: help daily quotes seats technical context metals reports dashboard test smoke artifacts \
+.PHONY: help daily quotes seats technical context metals reports backtest dashboard test smoke artifacts \
         daily-merge akseats merge daily-wait
 
 help:
 	@grep -E "^#   (make|已|发布|只跑)" Makefile | sed 's/^#   //'
 
-daily: quotes seats technical context metals reports dashboard test smoke artifacts
+daily: quotes seats technical context metals reports backtest dashboard test smoke artifacts
 	@echo "== daily $(REPORT_DATE) 完成：产物在 output/research_dashboard =="
 
 quotes:
@@ -68,6 +68,11 @@ test:
 
 # 渲染冒烟：用 jsdom 真跑页面并遍历所有视图。
 # node --check 只查语法，抓不到作用域/名称错误（2026-11-06 ctaRow 事故）。
+# 信号业绩：全样本 + 近期窗口，输出 output/research_dashboard/data/backtest.json
+# 页面读它而不是写死数字（2026-11-20 审计 P0-4）
+backtest:
+	$(PYTHON) scripts/merge_backtest_windows.py
+
 smoke:
 	node scripts/smoke_dom.mjs output/research_dashboard
 

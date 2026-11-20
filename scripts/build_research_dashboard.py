@@ -184,6 +184,30 @@ def number(value: object) -> float:
 MODEL_VERSION = "workstation-2026.10.26"
 
 
+def contract_key(value: object) -> str:
+    """合约代码规范化：去交易所后缀、统一大写、郑商所三位年码补全（CF701 → CF2701）。
+
+    2026-11-20 审计 P1-6：跨品种金额排名用的是「行情合约 × 保证金合约」，
+    两者可能不同月（沪铜 CU2701 行情 / CU2612 保证金），金额因此含邻月估算误差。
+    先规范化再比对，避免把 CF701 与 CF2701 误判为不同合约。
+    """
+    raw = str(value or "").upper().split(".")[0].strip()
+    match = re.fullmatch(r"([A-Z]+)(\d{3})", raw)
+    return f"{match.group(1)}2{match.group(2)}" if match else raw
+
+
+def amount_scope(quote_contract: object, margin_contract: object) -> str:
+    """金额可比性：same=同合约；adjacent=同品种不同月（含邻月估算误差）；unknown=无法判断。"""
+    left, right = contract_key(quote_contract), contract_key(margin_contract)
+    if not left or not right:
+        return "unknown"
+    if left == right:
+        return "same"
+    left_root = re.sub(r"\d", "", left)
+    right_root = re.sub(r"\d", "", right)
+    return "adjacent" if left_root == right_root else "unknown"
+
+
 def optional_number(value: object) -> float | None:
     if value in (None, "", "-", "--"):
         return None
@@ -513,6 +537,9 @@ def build_instrument(
             "exchange": amount_row.get("domestic_exchange", ""),
         },
         "quote": quote,
+        # 金额口径：席位合成金额 = 手数 × 每手保证金。两者合约不同月时金额含估算误差，
+        # 由前端在排名与详情中标注，避免被读成精确的资金净流入。
+        "amountScope": amount_scope((quote or {}).get("contract"), (amount_row.get("domestic_margin_contract"))),
         "marketFlow": market_flow,
         "brokerRanking": broker_ranking or {"netLong": [], "netShort": []},
         "technical": technical,
@@ -546,27 +573,60 @@ def build_tide(instruments: list[dict[str, object]]) -> list[dict[str, object]]:
             "items": [],
         },
     }
+    # 严格分类（2026-11-20 审计 P0-3）：
+    # 旧实现用 amount >= 0 与 changePct >= 0 判象限，把「席位为 0」和「价格平盘」
+    # 也塞进偏多/价涨，导致四象限合计 58 而严格只有 55 个可比样本，
+    # 且与 summary 的 36 多 / 20 空 对不上。改为：零额、平盘、无行情一律进例外，
+    # 象限只放真正可比的方向 × 涨跌。
+    exceptions: list[dict[str, object]] = []
     for item in instruments:
         quote = item.get("quote") or {}
         change_pct = quote.get("changePct")
-        if change_pct is None or not quote:
-            continue
         amount = float(item["amountSignal"])
-        key = ("inflow" if amount >= 0 else "outflow") + ("Up" if float(change_pct) >= 0 else "Down")
-        buckets[key]["items"].append(
-            {
-                "symbol": item["symbol"],
-                "variety": item["variety"],
-                "amount": amount,
-                "changePct": change_pct,
-                "structure": item["marginalStructure"],
-            }
-        )
+        entry = {
+            "symbol": item["symbol"],
+            "variety": item["variety"],
+            "amount": amount,
+            "changePct": change_pct,
+            "structure": item["marginalStructure"],
+        }
+        if not amount:
+            entry["excludeReason"] = "席位未覆盖"
+            exceptions.append(entry)
+            continue
+        if change_pct is None:
+            entry["excludeReason"] = "无行情"
+            exceptions.append(entry)
+            continue
+        if float(change_pct) == 0:
+            entry["excludeReason"] = "价格平盘"
+            entry["side"] = "偏多" if amount > 0 else "偏空"
+            exceptions.append(entry)
+            continue
+        key = ("inflow" if amount > 0 else "outflow") + ("Up" if float(change_pct) > 0 else "Down")
+        buckets[key]["items"].append(entry)
     for bucket in buckets.values():
         bucket["items"].sort(key=lambda item: abs(float(item["amount"])), reverse=True)
         bucket["count"] = len(bucket["items"])
         bucket["items"] = bucket["items"][:5]
-    return [buckets[key] for key in ("inflowUp", "inflowDown", "outflowUp", "outflowDown")]
+    ordered = [buckets[key] for key in ("inflowUp", "inflowDown", "outflowUp", "outflowDown")]
+    quadrant_total = sum(bucket["count"] for bucket in ordered)
+    # 硬校验：象限 + 例外必须等于样本总数，否则计数不可信
+    if quadrant_total + len(exceptions) != len(instruments):
+        raise RuntimeError(
+            f"tide census mismatch: quadrants {quadrant_total} + exceptions {len(exceptions)} "
+            f"!= instruments {len(instruments)}"
+        )
+    return {
+        "buckets": ordered,
+        "exceptions": exceptions,
+        "meta": {
+            "quadrantTotal": quadrant_total,
+            "exceptionCount": len(exceptions),
+            "confidence": "high" if quadrant_total else "none",
+            "total": len(instruments),
+        },
+    }
 
 
 def validate_seat_evidence(
@@ -877,6 +937,15 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         )
 
     instruments.sort(key=lambda item: abs(float(item["amountSignal"])), reverse=True)
+    # 家人反向假设仍以完整权重参与合成，会把机构方向翻过来（2026-11-20 审计：
+    # 11/58 个品种被翻转）。标出「机构单独看」与「合成后」方向相反的情况，
+    # 由前端并列展示并提示模型分歧，而不是让读者以为方向是确定的。
+    for item in instruments:
+        institutional = float(item.get("institutionHands") or 0)
+        combined = float(item.get("handsSignal") or 0)
+        item["modelDivergence"] = bool(
+            institutional and combined and (institutional > 0) != (combined > 0)
+        )
     triples = [item for item in instruments if item["resonance"]["triple"]]
     bullish = [item for item in instruments if item["amountSignal"] > 0]
     bearish = [item for item in instruments if item["amountSignal"] < 0]
@@ -920,6 +989,8 @@ def build_snapshot(report_date: str) -> dict[str, object]:
             "turnover": market_flow.get("turnover", event.get("turnover")),
         })
 
+    tide_result = build_tide(instruments)
+
     return {
         "date": report_date,
         "disclosureDates": disclosure_dates,
@@ -954,7 +1025,9 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         "sectorSummary": sector_summary,
         "tripleResonance": triples,
         "modelVersion": MODEL_VERSION,
-        "tide": build_tide(instruments),
+        "tide": tide_result["buckets"],
+        "tideExceptions": tide_result["exceptions"],
+        "tideMeta": tide_result["meta"],
         "keyEvents": key_events,
         "brokerHighlights": build_broker_highlights(contract_rows, margin_by_symbol),
         "seatFlow": build_seat_flow(report_date),

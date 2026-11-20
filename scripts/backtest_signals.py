@@ -38,11 +38,18 @@ ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIR = ROOT / "output" / "research_dashboard" / "data" / "snapshots"
 OUT_DIR = ROOT / "output" / "research_notes"
 HORIZON = int(os.environ.get("HORIZON", "5"))
+# 可选样本窗口（YYYYMMDD）。留空=全部快照。用于复核外部审计指定的区间。
+FROM_DATE = os.environ.get("FROM_DATE", "").strip()
+TO_DATE = os.environ.get("TO_DATE", "").strip()
 
 
 def load_snapshots() -> list[dict]:
     rows = []
     for path in sorted(SNAPSHOT_DIR.glob("*.json")):
+        if FROM_DATE and path.stem < FROM_DATE:
+            continue
+        if TO_DATE and path.stem > TO_DATE:
+            continue
         try:
             rows.append(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, json.JSONDecodeError):
@@ -114,6 +121,9 @@ def summarize(records: list[dict]) -> dict:
             "mean_same_pct": round(sum(same) / len(same) * 100, 3) if same else None,
             "mean_next_pct": round(sum(nxt) / len(nxt) * 100, 3) if nxt else None,
             "win_rate_same": round(sum(1 for value in same if value > 0) / len(same) * 100, 1) if same else None,
+            # 标的上涨率只说明涨跌；做空信号要看「跌的比例」。两者经济含义相反，
+            # 混在一个「胜率」里会误导（2026-11-20 审计 P0-4）。
+            "up_rate_same": round(sum(1 for value in same if value > 0) / len(same) * 100, 1) if same else None,
         }
 
     groups: dict[str, list[dict]] = {
@@ -152,6 +162,28 @@ def main() -> int:
         return 2
     report = summarize(records)
     report["span"] = {"from": snapshots[0].get("date"), "to": snapshots[-1].get("date"), "snapshots": len(snapshots)}
+    # 方向调整后的命中率：看多信号要求标的上涨，看空信号要求标的下跌
+    short_signals = {"CTA 偏空", "CTA 强空"}
+    for name, stat in report["groups"].items():
+        up = stat.get("up_rate_same")
+        if up is None:
+            stat["direction_hit"] = None
+        else:
+            stat["direction_hit"] = round(100 - up, 1) if name in short_signals else up
+            mean = stat.get("mean_same_pct")
+            # 按信号方向计算的收益：看空组取反，否则长空两组没法放到同一把尺子上
+            stat["signal_return_pct"] = None if mean is None else round(-mean if name in short_signals else mean, 3)
+    report["meta"] = {
+        "horizon": HORIZON,
+        "entryConventions": ["signal_day_close", "next_day_close"],
+        "modelVersion": snapshots[-1].get("modelVersion") or "unknown",
+        "universe": "站内 58 品种，按快照 quote.close 计算，未剔除跨换月合约",
+        "cost": "未计手续费、滑点与保证金占用",
+    }
+    print()
+    print("方向命中率（多看涨 / 看空看跌）：")
+    for name, stat in report["groups"].items():
+        print(f"  {name:<12} {stat['direction_hit'] if stat['direction_hit'] is not None else '—'}%")
 
     print(f"样本区间 {report['span']['from']} ~ {report['span']['to']}｜快照 {len(snapshots)} 份｜记录 {len(records)} 条｜持有 {HORIZON} 日")
     print()
@@ -167,7 +199,7 @@ def main() -> int:
               f"{(fmt(excess) if excess is not None else '—'):>9}")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out = OUT_DIR / f"signal_backtest_{HORIZON}d.json"
+    out = Path(os.environ["EMIT_PATH"]) if os.environ.get("EMIT_PATH") else OUT_DIR / f"signal_backtest_{HORIZON}d.json"
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print()
     print(f"out={out}")
