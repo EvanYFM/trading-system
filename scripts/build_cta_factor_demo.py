@@ -80,12 +80,22 @@ def carry_factor(fundamentals: dict) -> tuple[float | None, list[str]]:
         median = statistics.median(float(row["basis_pct"]) for row in basis[-20:])
         parts.append(math.tanh((latest - median) / 5))
         evidence.append(f"基差率 {latest:.1f}%，20日中位 {median:.1f}%")
-    receipts = [row for row in fundamentals.get("warehouseReceipt", []) if row.get("change") is not None]
-    if receipts:
-        changes = [float(row["change"]) for row in receipts[-5:]]
-        scale = statistics.median(abs(float(row["change"])) for row in receipts[-20:] if float(row["change"])) if any(float(row["change"]) for row in receipts[-20:]) else 1.0
-        parts.append(math.tanh(-sum(changes) / max(scale * 3, 1)))
-        evidence.append(f"近5次仓单变化 {sum(changes):+,.0f}")
+    # 仓单用「固定交易日窗口」，不是「最近 5 条有变动的记录」（2026-11-20 审计 P1-7）。
+    # 旧写法先过滤 change 非空再取末 5 条：沪金这 5 条实际横跨 10-16 至 11-19，
+    # 相加得 +3,870，而 11-12→11-19 五个交易日的真实净增只有 +1,494。
+    # 活跃品种几乎每天都有变动、两者接近；不活跃品种会被严重放大，且不可跨品种比较。
+    stock_rows = [row for row in fundamentals.get("warehouseReceipt", []) if row.get("warehouse_receipt") is not None]
+    if len(stock_rows) >= 2:
+        window = stock_rows[-6:] if len(stock_rows) >= 6 else stock_rows
+        delta = float(window[-1]["warehouse_receipt"]) - float(window[0]["warehouse_receipt"])
+        daily = [
+            float(later["warehouse_receipt"]) - float(earlier["warehouse_receipt"])
+            for earlier, later in zip(stock_rows[-21:-1], stock_rows[-20:])
+        ]
+        nonzero = [abs(value) for value in daily if value]
+        scale = statistics.median(nonzero) if nonzero else 1.0
+        parts.append(math.tanh(-delta / max(scale * 3, 1)))
+        evidence.append(f"近5个交易日仓单净变 {delta:+,.0f}（{window[0].get('sourceDate')}→{window[-1].get('sourceDate')}）")
     return (sum(parts) / len(parts), evidence) if parts else (None, evidence)
 
 
