@@ -1300,6 +1300,76 @@ def compose_shock_verdict(score: dict, struct: dict, breadth_shape: str) -> dict
     return {"code": "structural", "label": struct["label"], "desc": struct["desc"],
             "grade": "sufficient" if struct.get("code") == "structural" else "partial"}
 
+def build_dual_checklist(snap: dict) -> dict:
+    """双向确认清单（2026-11-21，借鉴外部看板的「风险升级 / 修复确认」并列结构）。
+
+    与 shock 的分工：shock 回答「当前像哪一类冲击」，本清单回答「下行还在加速，还是已在修复」。
+    两组同时高分意味着市场处在转折区，比单一 reduce 标签信息量大。
+
+    条件全部取自快照已有字段，不引入新的数据依赖：
+      风险（向全市场扩散）：相关性抬升 / 近端倒挂 / 波动率极端 / 广度断裂
+      修复（止跌与反向 Vanna）：近端溢价收敛 / VVIX 回落 / 信用稳定 / 广度修复
+    """
+    S = snap.get("structure") or {}
+    L = snap.get("liquidity") or {}
+    B = snap.get("breadth") or {}
+    ix, v, cr = S.get("index") or {}, L.get("vol") or {}, L.get("credit") or {}
+    spx_d1, spread = ix.get("spx_d1"), ix.get("spread")
+    vix, term, term9d = v.get("vix"), v.get("term"), v.get("vix9d_term")
+    vvix, hy20 = v.get("vvix"), cr.get("hy_oas_chg20")
+    adv, above200, sector_up = B.get("adv_ratio"), B.get("pct_above_200"), ix.get("sector_up")
+
+    def f1(x, suffix="") -> str:
+        return f"{x:.1f}{suffix}" if isinstance(x, (int, float)) else "—"
+
+    def fs(x) -> str:
+        return f"{x:+.2f}" if isinstance(x, (int, float)) else "—"
+
+    risk = [
+        ("相关性抬升（同跌无分化）", f"价差 {fs(spread)}pp", "|价差| < 0.3 且指数跌 > 1%",
+         spx_d1 is not None and spread is not None and abs(spread) < 0.3 and spx_d1 < -1),
+        ("近端倒挂（9D − 30D）", fs(term9d), "> +2",
+         term9d is not None and term9d > 2),
+        ("波动率极端", f"VIX {f1(vix)} / term {fs(term)}", "VIX ≥ 32 且 term ≥ +3",
+         vix is not None and term is not None and vix >= 32 and term >= 3),
+        ("广度断裂", f"上涨 {f1(adv, '%')} / 200DMA 上方 {f1(above200, '%')}",
+         "上涨 < 25% 或 200DMA 上方 < 45%",
+         (adv is not None and adv < 25) or (above200 is not None and above200 < 45)),
+    ]
+    repair = [
+        ("近端溢价收敛", fs(term9d), "≤ 0（9D 不再贵于 30D）",
+         term9d is not None and term9d <= 0),
+        ("VVIX 回落", f1(vvix), "< 120", vvix is not None and vvix < 120),
+        ("信用稳定", f"HY OAS 20日 {f1(hy20, 'bp')}", "≤ +10bp",
+         hy20 is not None and hy20 <= 10),
+        ("广度修复", f"上涨 {f1(adv, '%')} / 板块 {sector_up if sector_up is not None else '—'}/11",
+         "上涨 ≥ 55% 且板块 ≥ 7",
+         adv is not None and sector_up is not None and adv >= 55 and sector_up >= 7),
+    ]
+
+    def pack(items: list[tuple]) -> dict:
+        return {"hits": sum(1 for *_, hit in items if hit), "total": len(items),
+                "items": [{"label": l, "value": val, "threshold": th, "hit": bool(hit)}
+                          for l, val, th, hit in items]}
+
+    rp, fp = pack(risk), pack(repair)
+    breadth_break = rp["items"][3]["hit"]
+    breadth_fix = fp["items"][3]["hit"]
+    if rp["hits"] >= 3 and fp["hits"] >= 3:
+        state = "双向高分，转折区"
+    elif rp["hits"] >= 3:
+        state = "下行加速" if breadth_break else "下行加速（广度尚未断裂，仍属结构性）"
+    elif fp["hits"] >= 3:
+        # 措辞刻意保守：广度不修复就不叫「确认」——2026-11-18 实测该清单命中 3/4
+        # （近端溢价收敛、VVIX 回落、信用稳定），两个交易日后 SPX −3.70%，
+        # 说明「条件多数成立」不等于「已止跌」。
+        state = "修复条件多数成立" if breadth_fix else "修复条件多数成立（广度未修复，不构成确认）"
+    else:
+        state = "双向均未确认"
+    return {"risk": rp, "repair": fp, "state": state,
+            "note": ("左侧看下行加速，右侧看止跌修复；两组同时 ≥3 项表示处在转折区。"
+                     "条件全部来自快照现有字段，不含 Gamma / 做市商持仓等需付费源的变量。")}
+
 def build_shock_block(snap: dict) -> dict | None:
     """冲击诊断：用跨资产签名区分「衰退交易 / 恐慌交易 / 结构性去AI」。
     评分是启发式阈值（来自历史冲击对照 + 理论方向），用于每日监控，不作预测。"""
@@ -1449,18 +1519,30 @@ def rules_calls(snap: dict) -> dict:
                           "如需观点性研判，请在 WorkBuddy 在线时运行 apply_us_market_calls.py 覆盖。")}}
 
 def fetch_cboe_history(name: str) -> list[tuple[str, float]]:
-    """CBOE 指数全史 CSV（SKEW / VVIX）。DATE 为 MM/DD/YYYY。"""
+    """CBOE 指数全史 CSV（SKEW / VVIX / VIX9D / VIX）。DATE 为 MM/DD/YYYY。
+
+    2026-11-21 修正：CBOE 的 CSV 有两种列式——
+      SKEW/VVIX：`DATE,<VALUE>`（两列）
+      VIX/VIX9D：`DATE,OPEN,HIGH,LOW,CLOSE`（五列）
+    原实现硬取 `r[1]`，对五列文件取到的是 **OPEN** 而非收盘：
+    2026-11-20 的 VIX9D 因此读成 31.36（开盘），真实收盘是 40.72。
+    现按表头定位 CLOSE 列，无该列时退回第 2 列。
+    """
     try:
         url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{name}_History.csv"
         text = http_get(url).decode("utf-8-sig", "replace")
-        rows = [l.split(",") for l in text.strip().splitlines()[1:] if l.strip()]
+        lines = [l for l in text.strip().splitlines() if l.strip()]
+        if not lines:
+            return []
+        header = [h.strip().upper() for h in lines[0].split(",")]
+        ci = header.index("CLOSE") if "CLOSE" in header else 1
         out = []
-        for r in rows:
-            if len(r) < 2:
+        for r in (l.split(",") for l in lines[1:]):
+            if len(r) <= ci:
                 continue
             try:
                 dt = datetime.strptime(r[0], "%m/%d/%Y").strftime("%Y-%m-%d")
-                out.append((dt, float(r[1])))
+                out.append((dt, float(r[ci])))
             except ValueError:
                 continue
         return as_of_truncate(sorted(out))
@@ -1631,6 +1713,16 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     # 尾部风险定价与期权情绪（CBOE）
     skew = fetch_cboe_history("SKEW")
     vvix = fetch_cboe_history("VVIX")
+    # 2026-11-21：加 VIX9D（9 日）补齐期限结构的近端。
+    # 原结构只有 30D（Yahoo ^VIX）与 3M（^VIX3M / FRED VXVCLS）两点，
+    # 近端恐慌在 9D 端最陡——2026-11-20 实测 VIX9D 40.72 对 VIX 35.89，差 4.83 点，
+    # 而前一日只差 0.82；只看 30D−3M 会把这个裂口平均掉。
+    vix9d = fetch_cboe_history("VIX9D")
+    vix9d_val = vix9d[-1][1] if vix9d else None
+    vix9d_date = vix9d[-1][0] if vix9d else None
+    term9d = (round(vix9d_val - vix_val, 2)
+              if (vix9d_val is not None and vix_val is not None and vix9d_date == vix_date) else None)
+    term9d_note = None if term9d is not None else "VIX9D 与 VIX 日期不一致，不做近端倒挂判断"
     put_call = fetch_put_call()
 
     # 跨资产确认：铜金比（增长 vs 避险）、USD/JPY（套息压力）
@@ -1666,6 +1758,10 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
         "credit_equity_compare": compute_credit_equity_compare(hy, mkt.get("^GSPC") or []),
         "vol": {"move": (mkt.get("^MOVE") or [(None, None)])[-1][1],
                 "vix": vix_val, "vix_date": vix_date,
+                "vix9d": vix9d_val, "vix9d_date": vix9d_date,
+                "vix9d_term": term9d, "vix9d_term_note": term9d_note,
+                "term_structure": {"d9": vix9d_val, "d30": vix_val, "d3m": vix3m_val,
+                                   "d9_d30": term9d, "d30_d3m": term},
                 "vix3m": vix3m_val, "vix3m_date": vix3m_date, "vix3m_src": vix3m_src,
                 "term": term, "term_note": term_note,
                 "skew": last_v(skew), "skew_date": skew[-1][0] if skew else None,
@@ -2003,6 +2099,11 @@ def main() -> int:
     }
     # 冲击诊断（跨资产签名）+ 与上一交易日对比（标注新增/解除触发）
     snapshot["shock"] = build_shock_block(snapshot)
+    # 双向确认清单（2026-11-21）：风险升级 vs 修复确认并列，回答「还在加速还是已修复」
+    try:
+        snapshot["checklist"] = build_dual_checklist(snapshot)
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"双向清单：{e}")
     if snapshot["shock"] is None:
         notes.append("冲击诊断：序列不足，显示「—」")
     else:
