@@ -341,6 +341,8 @@ SPX vs 恒生 +0.06 / −0.04。结论：**中国流动性对美股日频传导�
   1. **只用当时发布的 `cls`**（取自快照 `calls.cards`，结构卡优先），不得用事后重算的判定——
      否则就是前视污染。
   2. 结算按「之后第 N 份快照」取 SPX 收盘，天然跳过周末与休市；缺后续快照时不产出半截值。
+     **存档必须在研判写入后重建**（见 §5 坑位 23）：fetch 阶段的 `calls` 是规则版，先建存档会把
+     `rules-v1` 的 `cls` 当成「当时发布的判定」，2026-11-20 实测记成 watch 而实际发布 reduce。
   3. 信号在北京时间次日 07:00 发布，美东已收盘，最早可成交是同日开盘。用收盘结算属**保守口径**，
      T+1 含发布后不可得的隔夜跳空，**只作方向参考**；T+5/T+20 才用于判断区分力。
 - **不声称的事**：不含交易成本、不含仓位幅度、不与「固定 β 组合」比较（缺历史持仓数据）。
@@ -454,6 +456,18 @@ SPX vs 恒生 +0.06 / −0.04。结论：**中国流动性对美股日频传导�
     ③ 同一事件被上一份快照标为未来、本份又标为未来且日期只推进一天时，先怀疑错位而不是「数据又来了」。
     该错位只影响 Nasdaq 来源的 `macro`/`earnings`；FOMC 来自美联储官网、拍卖来自 TreasuryDirect，不受影响
     （2026-12-09 决议与 Dec 8-9 会期在快照内自洽）。
+23. **信号存档必须在研判写入后重建**（2026-11-21 实测并修复）：`fetch_us_market_daily.py` 在 `[6/6]` 调用
+    `build_signal_log()`，此时 `calls` 还是 `--calls-mode fallback` 的 `rules-v1` 占位；
+    `apply_us_market_calls.py` 随后把 `calls` 覆盖成人工研判，但**不会回头重建存档**。
+    后果：`signal-log.json` 记的是规则版的 `cls`（实测 20261120 记成三条 `watch`，实际发布是
+    reduce / watch / reduce，标题也是规则模板那句），而 §4f.10 的口径第 1 条明确要求
+    「只用当时发布的 `cls`」——存档与发布不一致，benchmark 样本即被污染。
+    修复：`apply_us_market_calls.py` 末尾重建 `signal-log.json` 并刷新 `dashboard-meta.signalStats`
+    （保留 meta 的 `generatedAt`/`dates`，只换 `signalStats`）。管线顺序因此固定为
+    **fetch → apply →（apply 内）signal-log → commit**，不要再把存档放回 fetch 阶段。
+    附带说明：`first/` 冻结的是**机器快照**，同一次会话里 fetch 早于 apply，故 `first/<date>.json`
+    的 `calls` 是 `rules-v1` 占位。它的用途是锁定「首次发布的数字」（11-18 WTI 修订反例），
+    复盘 `cls` 请读主文件或 `signal-log.json`，不要读 `first/` 的 `calls`。
 
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
@@ -530,6 +544,8 @@ cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 - [ ] `etf_ratios.rows` 为 9 条且 `missing` 为空（或有 notes 说明）；`z60=null` 的行必须标「样本不足」
 - [ ] `oil.inventories` 为 4/4；`oil.verdict.code` 非 `mixed` 时须与 `oil.scenarios` 分数自洽；`oil.gaps` 非空
 - [ ] 回放快照：`notes` 含「历史回放」、`snapshot.date` 等于目标交易日（或回退后的交易日）、`vol.put_call` 为 `null`
+- [ ] `signal-log.json` 末条 `date` == `snapshot.date`，且其 `cls`/`headline` 与快照 `calls.cards` 一致
+      （不一致即 §5 坑位 23：存档建在研判写入之前，须重跑 `apply_us_market_calls.py`）
 - [ ] 本地 `python -m http.server` 预览：charts ≥ 6 渲染、无空白模块、红涨绿跌
 - [ ] 线上 `us-market/data/dashboard-meta.json` latestDate = 美东最近交易日
 - [ ] `data:` 提交 CI（guard-data-publish）success

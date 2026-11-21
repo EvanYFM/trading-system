@@ -174,6 +174,22 @@ def main() -> int:
         },
     }
     snap_path.write_text(json.dumps(snap, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+    # 信号存档必须在研判写入后重建（2026-11-21 修）：fetch 阶段 calls 仍是 rules-v1 占位，
+    # 那时建存档会把规则版的 cls 记成「当时发布的判定」，与实际发布的研判不一致，
+    # 直接污染 §4f.10 的 benchmark 样本（20261120 实测：存档记 watch，实际发布 reduce）。
+    try:
+        from build_us_market_signal_log import build_signal_log
+        log = build_signal_log(out / "snapshots", out / "signal-log.json")
+        stats = log.get("stats") or {}
+        meta_path = out / "dashboard-meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["signalStats"] = stats
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        print(f"  信号存档：{stats.get('total_records')} 条（已结算 {stats.get('settled_records')} 条）", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] signal log: {e}", flush=True)
+
     print(json.dumps({"ok": True, "date": date_key, "cards": len(calls["cards"]),
                       "mismatches": len(mism), "warnings": len(warns)}, ensure_ascii=False))
     return 4 if (args.strict_numbers and mism) else 0
