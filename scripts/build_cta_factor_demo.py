@@ -266,14 +266,138 @@ def component_text(parts: dict[str, float]) -> str:
     return " / ".join(f"{name} {value:+,.0f}" for name, value in parts.items())
 
 
+MOMENTUM_WINDOWS = (5, 10, 20)
+RECOVERY_LOOKBACK = 3          # 恢复触发参照的前 N 个交易日最高/最低收盘，先作为待验证参数
+
+
+def _compound(logs: list[float | None], size: int) -> float | None:
+    """最近 size 个交易日复利收益。窗口内有缺失就返回 None，不做插补。"""
+    if size <= 0 or len(logs) < size:
+        return None
+    window = logs[-size:]
+    if any(value is None for value in window):
+        return None
+    return math.exp(sum(window)) - 1
+
+
+def momentum_block(bars: list[dict]) -> dict[str, object]:
+    """从「收盘 + 当日涨跌幅 + 合约」序列算动量类指标（2026-11-23 审计）。
+
+    收益链用每日 changePct 构造，而不是串联收盘价：
+    主力换月那天收盘价会跳（EC 10/27 EC2611 2253 → 10/28 EC2612 2688 = +19.3%），
+    串联就把不可交易的跨月价差算成了涨幅。changePct 是各合约自身
+    「收盘/前结算 − 1」，换月日同样连续，因此复利后没有跳空。
+    代价：基准是前结算而非前收盘，两者有微小差异（结算价通常贴近收盘）。
+
+    输出：
+      ret5/ret10/ret20      复利收益（小数）
+      volAdjusted           20 日对数收益 ÷（20 日日对数收益标准差 × √20）
+                            —— 相对该品种自身平时波动，趋势到底有多强
+      pathEfficiency        |近 10 日净对数变动| ÷ Σ|每日对数变动|，1=顺畅、0=来回折返
+      recovery              固定 20 日方向下的状态：顺势延伸 / 回调中 / 恢复触发 / 无方向
+    """
+    empty: dict[str, object] = {
+        "ret5": None, "ret10": None, "ret20": None,
+        "volAdjusted": None, "pathEfficiency": None, "recovery": None,
+        "logReturns": [],
+    }
+    if not bars:
+        return empty
+    logs: list[float | None] = []
+    for bar in bars:
+        pct = bar.get("changePct")
+        logs.append(math.log(1 + pct / 100) if pct is not None and pct > -100 else None)
+    ret5, ret10, ret20 = (_compound(logs, size) for size in MOMENTUM_WINDOWS)
+
+    vol_adjusted = None
+    if len(logs) >= 20 and all(value is not None for value in logs[-20:]):
+        window = [float(value) for value in logs[-20:]]
+        deviation = statistics.stdev(window)
+        scale = deviation * math.sqrt(20)
+        if scale > 0:
+            vol_adjusted = round(sum(window) / scale, 2)
+
+    path_efficiency = None
+    if len(logs) >= 10 and all(value is not None for value in logs[-10:]):
+        window = [float(value) for value in logs[-10:]]
+        gross = sum(abs(value) for value in window)
+        if gross > 0:
+            path_efficiency = round(abs(sum(window)) / gross, 2)
+
+    recovery = None
+    closes = [float(bar["close"]) for bar in bars]
+    if len(closes) >= RECOVERY_LOOKBACK + 1 and ret20 is not None and ret5 is not None:
+        recent = closes[-RECOVERY_LOOKBACK - 1:-1]
+        # 「恢复触发」必须是**今天刚发生**的转折，而不是「最近反弹过」。
+        # 首版用「近 10 天出现过反向 5 日收益」，在普跌行情里半数品种都满足，
+        # 28/58 同标——短名单失去意义。改为比较昨日与今日的 5 日收益：
+        # 昨日仍在回调、今日转正（多头）/转负（空头）并突破前 3 日极值，才算触发。
+        ret5_prev = None
+        if len(logs) >= 6 and all(value is not None for value in logs[-6:-1]):
+            ret5_prev = math.exp(sum(logs[-6:-1])) - 1
+        if ret20 > 0:
+            if ret5 < 0:
+                recovery = "回调中"
+            elif ret5_prev is not None and ret5_prev < 0 and closes[-1] > max(recent):
+                recovery = "恢复触发"
+            else:
+                recovery = "顺势延伸"
+        elif ret20 < 0:
+            if ret5 > 0:
+                recovery = "回调中"
+            elif ret5_prev is not None and ret5_prev > 0 and closes[-1] < min(recent):
+                recovery = "恢复触发"
+            else:
+                recovery = "顺势延伸"
+        else:
+            recovery = "无方向"
+
+    return {
+        "ret5": ret5, "ret10": ret10, "ret20": ret20,
+        "volAdjusted": vol_adjusted, "pathEfficiency": path_efficiency,
+        "recovery": recovery, "logReturns": logs,
+    }
+
+
+def trend_evidence(momentum: dict) -> str:
+    """趋势证据串：统一为自动计算的 10 日 + 20 日，5 日单列为短线状态。"""
+    ret5, ret10, ret20 = momentum["ret5"], momentum["ret10"], momentum["ret20"]
+    if ret10 is None and ret20 is None:
+        return "历史不足"
+    parts = []
+    if ret10 is not None:
+        parts.append(f"10日 {ret10 * 100:+.1f}%")
+    if ret20 is not None:
+        parts.append(f"20日 {ret20 * 100:+.1f}%")
+    text = " / ".join(parts) + "（自动计算·同合约收益链）"
+    if ret5 is not None:
+        text += f"；5日短线 {ret5 * 100:+.1f}%"
+    if momentum.get("volAdjusted") is not None:
+        text += f"；波动调整 {momentum['volAdjusted']:+.2f}"
+    if momentum.get("pathEfficiency") is not None:
+        text += f"；路径效率 {momentum['pathEfficiency']:.2f}"
+    if momentum.get("recovery"):
+        text += f"；{momentum['recovery']}"
+    return text
+
+
 def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], option_rows: dict[str, dict[str, str]], macro_context: dict | None = None) -> list[dict]:
     latest = snapshots[-1]
-    history: dict[str, list[float]] = {}
+    # 按品种收「收盘 + 当日涨跌幅 + 合约」，用于构造无换月跳空的收益链（2026-11-23 审计 P0-1）。
+    # 直接串联收盘价会把主力换月的价差算成涨幅：EC 10/27 EC2611 收 2253、
+    # 10/28 EC2612 收 2688，串联即 +19.3%，而这是不可交易的跨合约价差。
+    history: dict[str, list[dict]] = {}
     for snapshot in snapshots:
         for item in cta_items(snapshot):
-            close = (item.get("quote") or {}).get("close")
-            if close:
-                history.setdefault(item["symbol"], []).append(float(close))
+            quote = item.get("quote") or {}
+            close = quote.get("close")
+            if not close:
+                continue
+            history.setdefault(item["symbol"], []).append({
+                "close": float(close),
+                "changePct": (float(quote["changePct"]) if quote.get("changePct") is not None else None),
+                "contract": str(quote.get("contract") or "").upper(),
+            })
 
     instruments = cta_items(latest)
     components = {item["symbol"]: seat_components(item, loss_rows) for item in instruments}
@@ -288,19 +412,19 @@ def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], op
     rows: list[dict] = []
     for item in instruments:
         symbol = item["symbol"]
-        closes = history.get(symbol, [])
-        ret5, ret20 = pct_change(closes, 5), pct_change(closes, 20)
+        bars = history.get(symbol, [])
         market_flow = item.get("marketFlow") or {}
-        screenshot_ret10 = market_flow.get("return10d")
-        screenshot_ret20 = market_flow.get("return20d")
-        trend_parts = (
-            [math.tanh(float(screenshot_ret10) / 6), math.tanh(float(screenshot_ret20) / 10)]
-            if screenshot_ret10 is not None and screenshot_ret20 is not None
-            else [value for value in (
-                math.tanh(ret5 / 0.04) if ret5 is not None else None,
-                math.tanh(ret20 / 0.10) if ret20 is not None else None,
-            ) if value is not None]
-        )
+        momentum = momentum_block(bars)
+        ret5, ret10, ret20 = momentum["ret5"], momentum["ret10"], momentum["ret20"]
+        # 统一口径：全榜固定用自动计算的 10 日 + 20 日（2026-11-23 审计 P0-2）。
+        # 旧实现 35/58 走截图 10+20，23/58 走快照 5+20，同一列「趋势分」实际两把尺，
+        # 逆势反转时 5 日已翻多、10 日仍偏空，排名于是也反映了它走了哪条数据路径。
+        # 注意量纲：ret10/ret20 是小数（0.235），而 6 / 10 是按百分数设计的缩放，
+        # 必须乘 100 再除，否则 tanh 输入被压成 0.04，全榜趋势分会集体塌成个位数。
+        trend_parts = [value for value in (
+            math.tanh(ret10 * 100 / 6) if ret10 is not None else None,
+            math.tanh(ret20 * 100 / 10) if ret20 is not None else None,
+        ) if value is not None]
         trend = sum(trend_parts) / len(trend_parts) if trend_parts else None
 
         stock_parts, flow_parts = components[symbol]
@@ -340,7 +464,10 @@ def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], op
         else:
             signal = "中性"
 
-        vol = realized_vol(closes)
+        # 波动率同样改用收益链（2026-11-23 审计）：原实现用串联收盘价，
+        # 换月跳空会同时抬高波动率，进而污染「波动调整动量」的分母。
+        chain = [value for value in momentum["logReturns"][-20:] if value is not None]
+        vol = statistics.pstdev(chain) * math.sqrt(252) if len(chain) >= 5 else None
         coverage_pct = round(100 * denominator / sum(WEIGHTS.values()))
         rows.append({
             "symbol": symbol,
@@ -354,7 +481,13 @@ def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], op
             "amountSignal": flow_amount,
             "positionChange": position_change,
             "volatility": round(vol * 100, 1) if vol is not None else None,
-            "return20d": float(screenshot_ret20) if screenshot_ret20 is not None else round(ret20 * 100, 1) if ret20 is not None else None,
+            "return20d": round(ret20 * 100, 1) if ret20 is not None else None,
+            # 新增观测项（2026-11-23 审计 P1/P2）。三者都不改权重，只作为排序辅助与状态描述。
+            "ret5": round(ret5 * 100, 1) if ret5 is not None else None,
+            "ret10": round(ret10 * 100, 1) if ret10 is not None else None,
+            "volAdjusted": momentum["volAdjusted"],
+            "pathEfficiency": momentum["pathEfficiency"],
+            "recovery": momentum["recovery"],
             "factors": {name: None if value is None else round(value * 100) for name, value in factors.items()},
             # 拆解展示（2026-10-26 审计）：总分会把「趋势强空 + 席位强多」平均成中性，
             # 掩盖真正的分歧。这里把方向、边际与一致性拆开，总分只保留排序职责。
@@ -373,11 +506,7 @@ def build_rows(snapshots: list[dict], loss_rows: dict[str, dict[str, float]], op
                 trend is not None and abs(score) >= 15 and trend * score < 0
             ),
             "evidence": {
-                "trend": (
-                    f"10日 {float(screenshot_ret10):+.1f}% / 20日 {float(screenshot_ret20):+.1f}%（同花顺截图）"
-                    if screenshot_ret10 is not None and screenshot_ret20 is not None
-                    else f"5日 {ret5 * 100:+.1f}% / 20日 {ret20 * 100:+.1f}%" if ret5 is not None and ret20 is not None else "历史不足"
-                ),
+                "trend": trend_evidence(momentum),
                 "seat": f"合成存量 {stock_amount / 1e8:+.2f} 亿；{component_text(stock_parts)}",
                 "position": f"合成边际 {flow_amount / 1e8:+.2f} 亿；{component_text(flow_parts)}" if position is not None else "当日席位增减仓不足",
                 "carry": "；".join(carry_evidence) or "基差/仓单不足",
