@@ -346,6 +346,16 @@ def value_on_or_before(s: list[tuple[str, float]], date: str) -> float | None:
             break
     return v
 
+def pctile_rank(vals: list[float], cur: float | None) -> float | None:
+    """当前值在历史样本中的分位：0 = 样本最小值，100 = 最大值。
+
+    用于「净流动性 5,825bn 到底算紧还是松」这类跨周期比较——
+    绝对规模随美联储资产负债表扩张而抬升，只有分位能跨年份读。
+    """
+    if not vals or cur is None:
+        return None
+    return round(sum(1 for v in vals if v <= cur) / len(vals) * 100, 1)
+
 def ratio_series(a: list[tuple[str, float]], b: list[tuple[str, float]]) -> list[tuple[str, float]]:
     ma, mb = dict(a), dict(b)
     return [(d, ma[d] / mb[d]) for d in sorted(set(ma) & set(mb)) if mb[d]]
@@ -1604,10 +1614,13 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     sofr = fred_series("SOFR", 30)
     effr = fred_series("EFFR", 30)
     iorb = fred_series("IORB", 30)
-    rrp = fred_series("RRPONTSYD", 400)      # 十亿美元
-    tga = fred_series("WTREGEN", 400)        # 百万美元
-    res = fred_series("WRESBAL", 400)        # 百万美元（准备金）
-    walcl = fred_series("WALCL", 80)         # 百万美元（周频）
+    rrp = fred_series("RRPONTSYD", 4000)     # 十亿美元（日频，2013 起）
+    tga = fred_series("WTREGEN", 1300)       # 百万美元（周频，2002 起）
+    res = fred_series("WRESBAL", 1300)       # 百万美元（准备金，2002 起）
+    walcl = fred_series("WALCL", 1300)       # 百万美元（周频，2002 起）
+    # 2026-11-23：加银行总资产（周频，1973 起），用于「准备金占银行总资产」及其历史分位。
+    # 原实现只有准备金的绝对规模，读者看不出「2.98 万亿」在历史上算多还是少。
+    bank_assets = fred_series("TLAACBW027SBOG", 3000)
     hy = fred_series("BAMLH0A0HYM2", 60)
     vix3m = fred_series("VXVCLS", 30)
 
@@ -1649,13 +1662,39 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
             "note": "代理指标：净流动性≠银行准备金、≠流入股市的资金；WALCL/TGA 周频、RRP 日频，时点不完全对齐",
             "net_liquidity_hist": [],
         }
+        full_net = []
         for d, w in walcl:
             t = value_on_or_before(tga, d)
             r = value_on_or_before(rrp, d)
             if t is None:
                 continue
-            balances["net_liquidity_hist"].append(
-                [d, round(w / 1000 - t / 1000 - (r or 0), 1)])
+            full_net.append([d, round(w / 1000 - t / 1000 - (r or 0), 1)])
+
+        # 历史分位（2026-11-23）：0 = 历史最紧，100 = 最松。
+        # 用长序列算分位，但快照只存最近 80 点供画图，避免体积随历史长度膨胀。
+        balances["net_liquidity_pctile"] = pctile_rank([x[1] for x in full_net],
+                                                       balances["net_liquidity_bn"])
+        balances["net_liquidity_hist"] = full_net[-80:]
+        balances["pctile_window"] = {
+            "net_liquidity": (f"{full_net[0][0]} 起（{len(full_net)} 个周度观测）" if full_net else None),
+        }
+        balances["pctile_note"] = "分位为当前值在历史全样本中的位置：0 = 历史最紧，100 = 最松"
+
+        # 准备金占银行总资产（%）：比例比绝对规模更能跨周期比较
+        if res and bank_assets:
+            ratio_hist = []
+            for d, rv in res:
+                ta = value_on_or_before(bank_assets, d)
+                if ta and ta > 0:
+                    ratio_hist.append([d, round(rv / 1000 / ta * 100, 2)])
+            if ratio_hist:
+                cur_ratio = ratio_hist[-1][1]
+                balances["reserves_ratio_pct"] = cur_ratio
+                balances["reserves_ratio_date"] = ratio_hist[-1][0]
+                balances["reserves_ratio_pctile"] = pctile_rank([x[1] for x in ratio_hist], cur_ratio)
+                balances["reserves_ratio_hist"] = ratio_hist[-80:]
+                balances["pctile_window"]["reserves_ratio"] = (
+                    f"{ratio_hist[0][0]} 起（{len(ratio_hist)} 个周度观测）")
 
     ratios = []
     for num, den, key, name, meaning in RISK_RATIOS:
