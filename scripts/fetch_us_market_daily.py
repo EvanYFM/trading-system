@@ -356,6 +356,50 @@ def pctile_rank(vals: list[float], cur: float | None) -> float | None:
         return None
     return round(sum(1 for v in vals if v <= cur) / len(vals) * 100, 1)
 
+def build_liquidity_outlook(net: list[list], horizons: tuple[int, ...] = (4, 13)) -> dict:
+    """净流动性外推（2026-11-23）。
+
+    只做机械外推、不给单点预测：用最近 4 周与 13 周的平均周变化各推一条路径，
+    区间由两条路径包住（一快一慢）。财政收支有季节性（税期、发债、债务上限），
+    线性外推必然偏，故输出区间并注明「不含财政事件冲击」。
+
+    `net` 为 [[date, value_bn], ...] 升序，长度需 ≥14。
+    """
+    if len(net) < 14:
+        return {}
+    vals = [v for _, v in net]
+
+    def rate(n: int) -> float | None:
+        if len(net) <= n:
+            return None
+        return round((net[-1][1] - net[-1 - n][1]) / n, 2)
+
+    r4, r13 = rate(4), rate(13)
+    rates = [r for r in (r4, r13) if r is not None]
+    if not rates:
+        return {}
+    base = net[-1][1]
+    paths = []
+    for w in horizons:
+        ends = [round(base + r * w, 1) for r in rates]
+        lo, hi = min(ends), max(ends)
+        paths.append({
+            "weeks": w,
+            "low_bn": lo, "high_bn": hi,
+            "pctile_low": pctile_rank(vals, lo),
+            "pctile_high": pctile_rank(vals, hi),
+        })
+    return {
+        "as_of": net[-1][0],
+        "base_bn": base,
+        "base_pctile": pctile_rank(vals, base),
+        "rate_per_week": {"w4": r4, "w13": r13},
+        "paths": paths,
+        "note": ("机械外推，不是预测：用最近 4 周与 13 周的平均周变化各推一条，区间由两者包住。"
+                 "不含税期、发债、债务上限等财政事件冲击，实际路径会偏离。"
+                 "分位基于同一历史样本，用于回答「按这个速度，一个月/一季度的位置大概在哪」。"),
+    }
+
 def ratio_series(a: list[tuple[str, float]], b: list[tuple[str, float]]) -> list[tuple[str, float]]:
     ma, mb = dict(a), dict(b)
     return [(d, ma[d] / mb[d]) for d in sorted(set(ma) & set(mb)) if mb[d]]
@@ -807,8 +851,10 @@ def fetch_treasury_auctions(days: int = 14) -> list[dict]:
                 continue
             seen.add(key)
             amt = r.get("offeringAmount")
+            amt_bn = round(float(amt) / 1e9, 1) if amt else None
             out.append({"date": when, "type": "auction", "label": label,
-                        "detail": (f"发行 {round(float(amt)/1e9, 1)}B · " if amt else "") +
+                        "amount_bn": amt_bn,
+                        "detail": (f"发行 {amt_bn}B · " if amt_bn else "") +
                                   (f"结算 {issue}" if auction else f"拍卖日未公布 · 结算 {issue}"),
                         "time": None})
     except Exception as e:  # noqa: BLE001
@@ -1679,6 +1725,7 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
             "net_liquidity": (f"{full_net[0][0]} 起（{len(full_net)} 个周度观测）" if full_net else None),
         }
         balances["pctile_note"] = "分位为当前值在历史全样本中的位置：0 = 历史最紧，100 = 最松"
+        balances["outlook"] = build_liquidity_outlook(full_net)
 
         # 准备金占银行总资产（%）：比例比绝对规模更能跨周期比较
         if res and bank_assets:
@@ -2143,6 +2190,26 @@ def main() -> int:
         snapshot["checklist"] = build_dual_checklist(snapshot)
     except Exception as e:  # noqa: BLE001
         notes.append(f"双向清单：{e}")
+
+    # 未来 14 天国债拍卖密度（2026-11-23，前瞻的一部分）：
+    # 毛发行额，不含到期与短期国库券——对流动性是抽水方向，但不能当净供给读。
+    try:
+        auc = [e for e in events if e.get("type") == "auction"]
+        if auc:
+            total = sum(e.get("amount_bn") or 0 for e in auc)
+            blk = snapshot.setdefault("liquidity", {}).setdefault("outlook", {})
+            blk["auction"] = {
+                "window": (snapshot.get("events") or {}).get("window"),
+                "count": len(auc),
+                "amount_bn": round(total, 1) if total else None,
+                "items": [{"date": e.get("date"), "label": e.get("label"),
+                           "amount_bn": e.get("amount_bn")} for e in auc][:12],
+                "note": ("未来 14 天中长期国债（Note/Bond/TIPS）发行的毛额，"
+                         "不含到期与短期国库券；只是抽水方向的上界，不是净供给。"),
+            }
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] outlook auction: {e}", flush=True)
+
     if snapshot["shock"] is None:
         notes.append("冲击诊断：序列不足，显示「—」")
     else:
