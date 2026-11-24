@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-labelledby="ts-title ts-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="ts-title ts-desc">
   <title id="ts-title">期货席位资金面分析</title>
-  <desc id="ts-desc">跟踪奇货可查主要期货公司席位资金面变化，按内资、外资正向解读、家人反向解读，输出三方共振与每日历史快照。</desc>
+  <desc id="ts-desc">跟踪繁微 Fiona 公开席位与主力行情。内资 13 家、外资 3 家按正向解读，家人 12 家按反向解读，输出三方共振与每日快照。源码仓 trading-system 将公开静态站发到 futures-workstation，交易记录进入 futures-journal-data，不进公开仓。</desc>
 
   <defs>
     <style>
@@ -15,18 +15,18 @@
   </defs>
 
   <!-- 深墨底 -->
-  <rect width="1200" height="340" fill="#12100e"/>
+  <rect width="1200" height="420" fill="#12100e"/>
 
   <!-- 左：标题区 -->
   <g transform="translate(56 0)">
-    <text class="sans gray" x="0" y="60" font-size="15" letter-spacing="0.3em">SEAT CAPITAL ANALYSIS · 席位资金面</text>
+    <text class="sans gray" x="0" y="60" font-size="15" letter-spacing="0.12em">SEAT CAPITAL ANALYSIS · 繁微 FIONA</text>
     <text class="sans paper" x="0" y="128" font-size="56" font-weight="700" letter-spacing="0.04em">期货席位资金面分析</text>
-    <text class="sans dim" x="0" y="184" font-size="20" letter-spacing="0.06em">跟踪主要期货公司席位资金面变化，输出三方共振与每日快照</text>
+    <text class="sans dim" x="0" y="184" font-size="20" letter-spacing="0.06em">公开免鉴权席位与主力行情，输出三方共振与每日快照</text>
 
-    <text class="sans gray" x="0" y="238" font-size="17" letter-spacing="0.22em">内资 · 外资 · 家人</text>
+    <text class="sans gray" x="0" y="238" font-size="17" letter-spacing="0.22em">内资 13 · 外资 3 · 家人 12</text>
 
     <line x1="0" y1="268" x2="560" y2="268" stroke="#3a3630" stroke-width="1"/>
-    <text class="mono gray" x="0" y="300" font-size="14" letter-spacing="0.06em">QUHE KECHA · RESEARCH DASHBOARD · DAILY SNAPSHOTS</text>
+    <text class="mono gray" x="0" y="300" font-size="14" letter-spacing="0.06em">FIONA · RESEARCH DASHBOARD · DAILY SNAPSHOTS</text>
   </g>
 
   <!-- 右：席位分组与共振观察面板 -->
@@ -35,13 +35,13 @@
     <text class="sans gray" x="22" y="30" font-size="14" letter-spacing="0.18em">席位分组 · 三方共振观察</text>
 
     <g transform="translate(22 0)">
-      <!-- 内资 11 家 正向 -->
+      <!-- 内资 13 家 正向；条长按 13 家为满刻度 -->
       <g transform="translate(0 56)">
         <circle cx="6" cy="7" r="5" fill="#e0563f"/>
         <text class="sans paper" x="24" y="11" font-size="18">内资</text>
         <rect x="88" y="1" width="176" height="12" rx="6" fill="#3a3630"/>
-        <rect x="88" y="1" width="161" height="12" rx="6" fill="#e0563f"/>
-        <text class="mono paper" x="280" y="11" font-size="15">11 家</text>
+        <rect x="88" y="1" width="176" height="12" rx="6" fill="#e0563f"/>
+        <text class="mono paper" x="280" y="11" font-size="15">13 家</text>
         <text class="sans up" x="344" y="11" font-size="15" font-weight="700">正向</text>
       </g>
       <!-- 外资 3 家 正向 -->
@@ -49,7 +49,7 @@
         <circle cx="6" cy="7" r="5" fill="#e0563f"/>
         <text class="sans paper" x="24" y="11" font-size="18">外资</text>
         <rect x="88" y="1" width="176" height="12" rx="6" fill="#3a3630"/>
-        <rect x="88" y="1" width="44" height="12" rx="6" fill="#e0563f"/>
+        <rect x="88" y="1" width="41" height="12" rx="6" fill="#e0563f"/>
         <text class="mono paper" x="280" y="11" font-size="15">3 家</text>
         <text class="sans up" x="344" y="11" font-size="15" font-weight="700">正向</text>
       </g>
@@ -58,7 +58,7 @@
         <circle cx="6" cy="7" r="5" fill="#2f9e6e"/>
         <text class="sans paper" x="24" y="11" font-size="18">家人</text>
         <rect x="88" y="1" width="176" height="12" rx="6" fill="#3a3630"/>
-        <rect x="88" y="1" width="176" height="12" rx="6" fill="#2f9e6e"/>
+        <rect x="88" y="1" width="162" height="12" rx="6" fill="#2f9e6e"/>
         <text class="mono paper" x="280" y="11" font-size="15">12 家</text>
         <text class="sans down" x="344" y="11" font-size="15" font-weight="700">反向</text>
       </g>
@@ -72,8 +72,21 @@
       <circle cx="30" cy="0" r="4" fill="#2f9e6e"/>
       <path d="M 40 0 L 96 0" stroke="#5a554c" stroke-width="1.5"/>
       <rect x="104" y="-12" width="132" height="24" rx="12" fill="#e8e4da"/>
-      <text class="sans paper" x="170" y="5" font-size="15" text-anchor="middle" fill="#12100e">三方共振</text>
+      <text class="sans" x="170" y="5" font-size="15" text-anchor="middle" fill="#12100e">三方共振</text>
       <text class="sans gray" x="240" y="4" font-size="14">内外同向 · 家人反向验证</text>
     </g>
+  </g>
+
+  <!-- 发布关系：与 README、日更清单一致，不把「私有」写成访问控制事实 -->
+  <g transform="translate(56 332)">
+    <line x1="0" y1="0" x2="1088" y2="0" stroke="#3a3630" stroke-width="1"/>
+    <text class="sans gray" x="0" y="28" font-size="13" letter-spacing="0.18em">发布关系</text>
+    <text class="mono paper" x="0" y="58" font-size="15">trading-system</text>
+    <text class="sans dim" x="168" y="58" font-size="15">→</text>
+    <text class="mono paper" x="196" y="58" font-size="15">futures-workstation</text>
+    <text class="sans gray" x="430" y="58" font-size="14">公开静态站 · GitHub Pages</text>
+    <text class="sans dim" x="168" y="82" font-size="15">→</text>
+    <text class="mono paper" x="196" y="82" font-size="15">futures-journal-data</text>
+    <text class="sans gray" x="430" y="82" font-size="14">交易记录 · 不进公开仓</text>
   </g>
 </svg>
