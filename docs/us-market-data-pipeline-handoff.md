@@ -57,7 +57,7 @@
 | 期权情绪：Put/Call | CBOE 每日统计页内嵌 JSON（SSR HTML，正则抓取 TOTAL/INDEX/EQUITY） | 无需 | 页面改版 → 返回 None → 「—」并写 notes |
 | 跨资产：铜金比 / USD/JPY / USDCNY | Yahoo `HG=F` ÷ `GC=F`；`JPY=X`；`CNY=X`（即 USD/CNY，`dp=4`、`invert=true`） | 无需 | 失败 → 「—」 |
 | 真实广度：S&P500 成分股日线 | Wikipedia `List_of_S%26P_500_companies`（wikitext，`{{NyseSymbol\\|X}}`/`{{NasdaqSymbol\\|X}}`）+ Yahoo 批量（8 并发，约 80s） | 无需 | 列表失败先读 `config/sp500_symbols.json` 缓存（上次成功抓取）；**无缓存才**回退 S&P100 近似并同步改写 `universe_label/universe_key`；个股失败剔除并记录 covered |
-| 估值：标普500 滚动 PE | multpl.com `s-p-500-pe-ratio/table/by-month`（HTML 表格） | 无需 | 失败 → 「—」 |
+| 估值：标普500 滚动 PE | multpl.com `s-p-500-pe-ratio/table/by-month`（HTML 表格） | 无需 | **双通道**（2026-11-25 起）：直连失败 → `r.jina.ai/<multpl url>` 文本代理读同一张月表，`transport="reader"`；两条都失败 → 「—」 |
 | 通胀预期 / 实际利率 | FRED `T10YIE` / `DFII10` / `DGS10`（日频，取 1500 条≈5.8 年） | FRED key | 失败 → 该图空白 |
 | CPI 同比 | FRED `CPIAUCSL`（月度，40 期算同比） | FRED key | 同上 |
 | 油/金/标普 5 年 | Yahoo `CL=F` `GC=F` `^GSPC`（range=5y） | 无需 | 同上 |
@@ -97,6 +97,10 @@
   - **盈亏平衡 = 名义 − 实际，含通胀风险溢价与流动性因素**，不等于纯通胀预期；CPI 为月度、有发布滞后
 - `valuation.{pe,pe_date,pe_pct10y,earnings_yield,real10,erp_vs_real,hist[{date,pe}],note}`
   - 滚动 PE 来自 multpl（**月度**，最新值可能带 † 估算标记）；`erp_vs_real = 100/PE − 10Y 实际利率`
+  - **`valuation.source` / `transport ∈ {direct, reader}`**（2026-11-25 起）：`reader` = multpl 直连不可达、
+    经 `r.jina.ai` 文本代理取回**同一张月表**（同源同序列，PE 口径与 10 年分位不变），顶层 `notes` 会写一条说明。
+    **看到 `transport="reader"` 不是降级**，PE / `pe_pct10y` / 盈利收益率 / 估值利差照常引用。
+    `MIN_PE_POINTS=120` 防残页算出错误分位。
 - `events.{window[2],items[{date,type,label,detail,time}],note}`；`type ∈ {fomc, auction, macro, earnings}`
   - 宏观/财报来自 Nasdaq 日历（含**市场一致预期**），拍卖来自 TreasuryDirect（无拍卖日时退化为发行日，label 会写「发行」），FOMC 来自美联储官网
   - 仅保留未来事件，最多 60 条
@@ -605,6 +609,14 @@ python scripts/apply_us_market_calls.py --file tmp/calls_20261124.json --date 20
     附带说明：`first/` 冻结的是**机器快照**，同一次会话里 fetch 早于 apply，故 `first/<date>.json`
     的 `calls` 是 `rules-v1` 占位。它的用途是锁定「首次发布的数字」（11-18 WTI 修订反例），
     复盘 `cls` 请读主文件或 `signal-log.json`，不要读 `first/` 的 `calls`。
+24. **拍卖段为空有两种含义，不要一律当抓取失败**（2026-11-26 观察）：`fetch_treasury_auctions()` 只保留
+    `securityType ∈ {Note, Bond, TIPS}`，而 TreasuryDirect `upcoming` 在两次中长期拍卖之间的窗口里
+    **可能只返回短期票据**（实测 2026-11-25：仅 3 只 Bill，12-03 发行）→ `events` 的 `auction` 类为 0 条，
+    且**不会打印 `[warn]`**（那是异常分支）。
+    区分方法：直接查 `https://www.treasurydirect.gov/TA_WS/securities/upcoming?format=json`，
+    若返回体只有 `Bill` 则属正常窗口状态；返回体为空或请求报错才是抓取失败。
+    影响：中长期供给（发行额）当天不可引用；上一份快照里的拍卖条目**已滚出窗口，不得再复述金额**。
+    与坑位 19 的区别：19 是「只剩 auction/fomc」＝宏观日历整段 403；本条是「auction 归零、macro 正常」。
 
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
