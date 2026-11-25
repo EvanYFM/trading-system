@@ -400,6 +400,17 @@ def build_liquidity_outlook(net: list[list], horizons: tuple[int, ...] = (4, 13)
                  "分位基于同一历史样本，用于回答「按这个速度，一个月/一季度的位置大概在哪」。"),
     }
 
+def spread_bp(a: list[tuple[str, float]], b: list[tuple[str, float]],
+              scale: float = 100.0) -> list[tuple[str, float]]:
+    """两条同单位序列逐日相减（默认换算成 bp），只保留同日都有值的点。
+
+    信用分层利差的正确性全在这个「同日对齐」上：若各自用自己的最新值相减，
+    遇到一天的数据延迟就会造出并不存在的走阔/收窄。
+    """
+    mb = dict(b)
+    return [(d, round((v - mb[d]) * scale, 1)) for d, v in a
+            if d in mb and v is not None and mb[d] is not None]
+
 def ratio_series(a: list[tuple[str, float]], b: list[tuple[str, float]]) -> list[tuple[str, float]]:
     ma, mb = dict(a), dict(b)
     return [(d, ma[d] / mb[d]) for d in sorted(set(ma) & set(mb)) if mb[d]]
@@ -1795,6 +1806,13 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     # 原实现只有准备金的绝对规模，读者看不出「2.98 万亿」在历史上算多还是少。
     bank_assets = fred_series("TLAACBW027SBOG", 3000)
     hy = fred_series("BAMLH0A0HYM2", 60)
+    # 信用分层（2026-11-25）：单看 HY OAS 只有水平，看不出「质量利差压缩 / 低质量恶化」的结构。
+    # ICE BofA 分级 OAS，FRED 仅提供近 3 年滚动窗口（实测起点 2023-11-27，792 个日频观测），
+    # 故分位只能标 3 年口径——不能用来验证 2002 年以来的历史极值。
+    # 注意 ID 易错：BAMLH0A1HYBB = BB，BAMLH0A2HYB = Single-B（不是 BB）。
+    tier_ids = {"AA": "BAMLC0A3CA", "BBB": "BAMLC0A4CBBB",
+                "BB": "BAMLH0A1HYBB", "CCC": "BAMLH0A3HYC"}
+    tiers = {k: fred_series(v, 800) for k, v in tier_ids.items()}
     vix3m = fred_series("VXVCLS", 30)
 
     sofr_v, iorb_v = last_v(sofr), last_v(iorb)
@@ -1960,6 +1978,26 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
          "spark": [round(v, 4) for _, v in cny[-20:]] if cny else []},
     ]
 
+    # 信用分层利差：比例与差值都只在同日有值时计算
+    credit_tiers = None
+    if all(tiers.get(k) for k in tier_ids):
+        d1, d2 = spread_bp(tiers["BBB"], tiers["AA"]), spread_bp(tiers["CCC"], tiers["BB"])
+        if len(d1) > 21 and len(d2) > 21:
+            credit_tiers = {
+                "bbb_aa_bp": d1[-1][1],
+                "ccc_bb_bp": d2[-1][1],
+                "bbb_aa_pctile": pctile_rank([x[1] for x in d1], d1[-1][1]),
+                "ccc_bb_pctile": pctile_rank([x[1] for x in d2], d2[-1][1]),
+                "bbb_aa_5d": round(d1[-1][1] - d1[-6][1], 1),
+                "ccc_bb_5d": round(d2[-1][1] - d2[-6][1], 1),
+                "levels": {k: last_v(tiers[k]) for k in tier_ids},
+                "date": d1[-1][0],
+                "window": f"{d1[0][0]} 起（{len(d1)} 个日频观测）",
+                "note": ("ICE BofA 分级 OAS 的差值。FRED 只提供近 3 年滚动窗口，"
+                         "分位为 3 年口径，不能用于验证 2002 年以来的历史极值。"
+                         "BBB−AA 走高=质量利差走阔（风险偏好下降）；CCC−BB 走高=低质量内部恶化。"),
+            }
+
     return {
         "as_of": {"fred": max((x[-1][0] for x in (sofr, rrp, tga, walcl) if x), default=None),
                   "vix3m": vix3m[-1][0] if vix3m else None},
@@ -1967,6 +2005,7 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
         "balances": balances,
         "credit": {"hy_oas": last_v(hy),
                    "hy_oas_chg20": None if chg_v(hy, 20) is None else round(chg_v(hy, 20) * 100, 1),
+                   "tiers": credit_tiers,
                    "date": hy[-1][0] if hy else None},
         "credit_equity_compare": compute_credit_equity_compare(hy, mkt.get("^GSPC") or []),
         "vol": {"move": (mkt.get("^MOVE") or [(None, None)])[-1][1],

@@ -37,5 +37,25 @@ class PctileTests(unittest.TestCase):
         self.assertLess(us.pctile_rank(hist, 1500), 50)
 
 
+class SpreadBpTests(unittest.TestCase):
+    """信用分层利差：同日对齐是正确性的全部。"""
+
+    def test_only_same_day_is_subtracted(self):
+        # b 多一天、a 缺一天：不能各自取最新值相减
+        a = [("2026-11-20", 1.20), ("2026-11-23", 1.22)]
+        b = [("2026-11-20", 0.80), ("2026-11-21", 0.81)]
+        self.assertEqual(us.spread_bp(a, b), [("2026-11-20", 40.0)])
+
+    def test_missing_points_are_skipped(self):
+        a = [("2026-11-20", 1.20), ("2026-11-23", None)]
+        b = [("2026-11-20", 0.80), ("2026-11-23", 0.81)]
+        self.assertEqual(us.spread_bp(a, b), [("2026-11-20", 40.0)])
+
+    def test_scale_parameter(self):
+        a = [("d1", 3.0)]
+        b = [("d1", 1.0)]
+        self.assertEqual(us.spread_bp(a, b, scale=1.0), [("d1", 2.0)])
+
+
 if __name__ == "__main__":
     unittest.main()
