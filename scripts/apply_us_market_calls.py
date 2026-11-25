@@ -43,8 +43,10 @@ DEPLOY_DATA = REPO_ROOT.parent / "futures-workstation-deploy2" / "us-market" / "
 ALLOWED_CLS = {"over", "watch", "reduce"}
 ALLOWED_H = {"1D", "5D", "20D", "1D / 5D", "5D / 20D", "20-60D"}
 SIZING_CLS = {"reduce", "over"}
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 CN_TZ = timezone(timedelta(hours=8))
+MACRO_FRAME_KEYS = ("judgment", "new_info", "market_response", "next_check")
+ALLOWED_RELEVANCE = {"高", "中", "低", "无关"}
 
 
 def audit_numbers(cards: list[dict], snap: dict) -> list[dict]:
@@ -118,6 +120,21 @@ def validate(calls: dict) -> tuple[list[str], list[str]]:
     sig = calls.get("sig")
     if not isinstance(sig, dict) or not sig.get("t") or not sig.get("b"):
         errs.append("sig.{t,b} 缺失")
+    # 宏观四行（2026-11-25，A2）：可选。缺失则前端不显示，不填空话。
+    mf = calls.get("macro_frame")
+    if mf is not None:
+        if not isinstance(mf, dict):
+            errs.append("macro_frame 必须是对象")
+        else:
+            for k in MACRO_FRAME_KEYS:
+                if not str(mf.get(k) or "").strip():
+                    errs.append(f"macro_frame.{k} 缺失或为空")
+            rel = mf.get("relevance")
+            if rel is not None and rel not in ALLOWED_RELEVANCE:
+                warns.append(f"macro_frame.relevance={rel!r} 非标准取值 {sorted(ALLOWED_RELEVANCE)}")
+            ref = mf.get("snapshot_ref")
+            if ref is not None and not isinstance(ref, dict):
+                warns.append("macro_frame.snapshot_ref 应为对象（site/as_of/url/confidence）")
     return errs, warns
 
 
@@ -166,6 +183,7 @@ def main() -> int:
         "schema_version": SCHEMA_VERSION,
         "cards": calls["cards"],
         "sig": calls["sig"],
+        "macro_frame": calls.get("macro_frame"),
         "audit": {
             "checked_at": datetime.now(CN_TZ).isoformat(timespec="seconds"),
             "number_mismatches": mism,

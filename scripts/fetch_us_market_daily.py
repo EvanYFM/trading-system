@@ -873,13 +873,62 @@ def build_valuation(real10: float | None) -> dict | None:
 # 只保留对定价有直接影响的一类数据，过滤地区联储调查/资产负债表等噪声
 MACRO_KEYWORDS = ("CPI", "Core PCE", "PCE Price", "Nonfarm", "Unemployment Rate", "GDP",
                   "Retail Sales", "ISM Manufacturing", "ISM Services", "Consumer Confidence",
-                  "PPI", "Jobless Claims", "Durable Goods", "ADP Employment",
-                  "Housing Starts", "FOMC", "Fed Interest Rate Decision", "Fed Chair")
+                  "Consumer Sentiment", "Inflation Expectations", "PPI", "Jobless Claims",
+                  "Durable Goods", "ADP Employment", "Housing Starts", "FOMC",
+                  "Fed Interest Rate Decision", "Fed Chair",
+                  "Chicago PMI", "Philly Fed", "Empire State")
 
-def fetch_macro_events(days: int = 7) -> list[dict]:
+def _clean_econ(v) -> str | None:
+    """清理 Nasdaq 的经济数据单元格：`&nbsp;` / 不换行空格 / 占位符一律视为缺失。"""
+    s = (v or "").replace("&nbsp;", " ").replace("\xa0", " ").strip()
+    return s or None
+
+def _parse_econ_value(v) -> tuple[float | None, str]:
+    """把 Nasdaq 的经济数据字符串（'4.089B' / '0.80%' / '1,253'）拆成数值与单位。"""
+    s = (v or "").strip().replace(",", "")
+    if not s or s in ("--", "N/A", "-"):
+        return None, ""
+    for suf, mult in (("B", 1e9), ("M", 1e6), ("K", 1e3), ("%", 1.0)):
+        if s.endswith(suf):
+            try:
+                return float(s[:-len(suf)]) * mult, suf
+            except ValueError:
+                return None, ""
+    try:
+        return float(s), ""
+    except ValueError:
+        return None, ""
+
+def _econ_surprise(actual, consensus) -> tuple[float | None, str | None]:
+    """预期差 = 实际 − 预期，仅在两者单位一致时给出。
+
+    单位不一致（如实际 4.089B、预期 16.6B 却一个是存量一个是流量）宁可不给，
+    也不做量级换算——换算出来的「预期差」比没有更危险。
+    """
+    a_v, a_u = _parse_econ_value(actual)
+    c_v, c_u = _parse_econ_value(consensus)
+    if a_v is None or c_v is None or a_u != c_u:
+        return None, None
+    return round(a_v - c_v, 4), a_u
+
+def fetch_macro_events(days: int = 7, past_days: int = 3) -> list[dict]:
+    """美国宏观事件日历。
+
+    2026-11-25（A1）：窗口由「未来 days 天」扩为「过去 past_days 天 + 未来 days 天」。
+    过去的日期 Nasdaq 会返回 `actual`，这是判断「今天有没有新数据」的唯一硬来源——
+    没有它，日报只能凭记忆写「今天无数据」，无法核对。
+    注意 consensus 覆盖率仅约 27%（实测 2026-11-20：美国 22 条中 6 条），
+    故 `surprise` 只在两者同单位可算时给出，其余为 null，不得当 0 处理。
+
+    另一处坑（2026-11-25 实测）：Nasdaq 对「当天及未来」的条目也会填 `actual`，
+    例如 2026-11-25 10:00 ET 的 CB Consumer Confidence 在美东尚未发生时就已带 103.3。
+    无法区分那是本期值还是预填值，故 **只对严格早于今天的日期取 actual**，
+    当天及未来一律置 None。自动化在美东收盘后（北京 07:00）运行，不受影响。
+    """
     out = []
     base = as_of_anchor()
-    for i in range(days):
+    today = base.strftime("%Y-%m-%d")
+    for i in range(-past_days, days):
         d = (base + timedelta(days=i)).strftime("%Y-%m-%d")
         try:
             data = json.loads(http_get(f"https://api.nasdaq.com/api/calendar/economicevents?date={d}"))
@@ -896,9 +945,16 @@ def fetch_macro_events(days: int = 7) -> list[dict]:
                     continue  # FOMC 已有独立行，避免重复
                 if any(x["date"] == d and x["label"] == name for x in out):
                     continue
+                actual = _clean_econ(r.get("actual")) if d < today else None
+                consensus = _clean_econ(r.get("consensus"))
+                previous = _clean_econ(r.get("previous"))
+                surprise, s_unit = _econ_surprise(actual, consensus)
+                detail = (f"公布 {actual} · 预期 {consensus or '—'} · 前值 {previous or '—'}"
+                          if actual else f"预期 {consensus or '—'} · 前值 {previous or '—'}")
                 out.append({"date": d, "type": "macro", "label": name,
-                            "detail": f"预期 {r.get('consensus') or '—'} · 前值 {r.get('previous') or '—'}",
-                            "time": r.get("gmt")})
+                            "actual": actual, "consensus": consensus, "previous": previous,
+                            "surprise": surprise, "surprise_unit": s_unit,
+                            "detail": detail, "time": r.get("gmt")})
         except Exception as e:  # noqa: BLE001
             print(f"  [warn] macro {d}: {e}", flush=True)
     return out
@@ -2225,7 +2281,10 @@ def main() -> int:
     events += fetch_earnings_events(10, watch_syms)
     anchor = as_of_anchor()
     today = anchor.strftime("%Y-%m-%d")
-    events = [e for e in events if e.get("date") and e["date"] >= today]
+    # 2026-11-25：下界由「今天」放宽到「前 3 天」，让刚公布的事件（含 actual）留在列表里。
+    # 这是「今天有没有新数据」的可核查来源；只在 fetch_macro_events 的窗口内，不额外抓历史。
+    past_floor = (anchor - timedelta(days=3)).strftime("%Y-%m-%d")
+    events = [e for e in events if e.get("date") and e["date"] >= past_floor]
     if AS_OF:
         # 回放时再设上界：拍卖/财报接口是「实时 future 窗口」，不设上界会把 as-of 之后
         # 较远日期的事件塞进当日快照。实时运行不加上界，保持原有行为（如远端 FOMC 仍保留）。
@@ -2251,10 +2310,11 @@ def main() -> int:
         "inflation": inflation,
         "etf_ratios": etf_ratios,
         "oil": oil,
-        "events": {"window": [today,
+        "events": {"window": [past_floor,
                               (anchor + timedelta(days=14)).strftime("%Y-%m-%d")],
                    "items": events,
-                   "note": "来源：Nasdaq 经济/财报日历（含市场一致预期）· TreasuryDirect 拍卖 · Federal Reserve FOMC"},
+                   "note": "来源：Nasdaq 经济/财报日历（含市场一致预期与已公布实际值）· TreasuryDirect 拍卖 · Federal Reserve FOMC。"
+                           "窗口含前 3 天，用于核对「今天有没有新数据」；预期值覆盖率有限，缺失标「—」。"},
         "rates": rates_block,
         "calls": None,  # 研判由后续流程补充，前端显示占位
     }
