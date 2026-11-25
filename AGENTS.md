@@ -101,3 +101,8 @@
 - 期权 demo 可以尝试访问 OpenVLab market、行情 light 页面和 volatility analysis 页面；如果公开页面只返回动态前端壳或历史接口不可见，必须在报告中标注抓取状态，不得把截图样例或缺失数据伪装成实时确认数据。
 - 席位数据源以繁微 Fiona 为准（2026-09-22 用户指定「优先通过技能获取」，技能 fiona-positions-brokerseats）：每日跑 `scripts/fetch_fiona_seat_rankings.py`（`futures_market_data` MCP，公开免鉴权，单源覆盖上期/郑商/大商/广期四所、前20口径，约 9 次调用/天），机构报告用 `SEAT_ROWS_SOURCE=fiona`；主力合约取 Fiona 活跃合约（成交量最大）。回退顺序：akshare 三所 → tdx → qhkch。**行情同样走 Fiona**（2026-09-22 起）：`scripts/fetch_fiona_market_quotes.py`（快照 1 次 + 主力日线 12 次），产出 `fiona_main_quotes_<date>.csv` 与 `ths_main_quotes_<date>.csv`（含 return_10d/20d/30d/月涨幅/日增仓），build 行情优先级 fiona > tdx > sina_quhe > eastmoney。每日 MCP 调用合计约 22 次。此前 tdx 逐品种链路（120+ 次/天，触 quota）、akshare+东财妙想、本地新浪行情均已停用；qhkch cookie 链路、同花顺截图、OpenVLab 截图已退役。详见 docs/daily-data-update-handoff.md「席位数据源定版」「行情源同步迁移」。
 - **Fiona 摄入滞后时的双源合并回退**（2026-09-24 首次启用）：Fiona 的**摄入**可能晚于交易所发布。若某交易日 Fiona 覆盖品种数明显不足，先用 akshare 直连确认是「交易所未发布」还是「Fiona 未摄入」；后者用 `scripts/merge_seat_rows_fallback.py` 把 akshare 数据补进缺口，产出 `<主源>_plus_<回退源>_main_position_rows_<date>.csv`，再用 `SEAT_ROWS_SOURCE=fiona_plus_akshare` 跑日报。三个硬约束：① `--symbols` 必须显式列出要补的品种（两源并非完全互补，无脑全并会带入商品池外品种、污染品种宇宙）；② 换月期 akshare 按持仓选主力而行情按成交量，分歧品种须用 `AKSEAT_CONTRACT_OVERRIDE` 覆盖成行情主力合约，否则 build 席位证据复核会失败；③ `load_position_rows` 优先匹配 `*_plus_*` 产物，合并底表必须排在单源之前。启用前须先做同日等价性交叉验证（逐行数值 + 前20排名集合），未经验证不得混用。完整步骤与验证结论见 docs/daily-data-update-handoff.md「席位回退路径：双源合并」。
+
+## 数据更新任务书
+
+- [商品期货盘后更新](docs/tasks/futures-daily.md)
+- [美股与美债收盘更新](docs/tasks/us-market-daily.md)
