@@ -1992,6 +1992,9 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
                 "ccc_bb_5d": round(d2[-1][1] - d2[-6][1], 1),
                 "levels": {k: last_v(tiers[k]) for k in tier_ids},
                 "date": d1[-1][0],
+                # 全量日频序列（近 3 年约 784 点，~14KB）：单个数字看不出「什么时候开始恶化」，
+                # 时间线要能回答「从哪个月起变成单边上行」。
+                "hist": [[d, v] for d, v in d2],
                 "window": f"{d1[0][0]} 起（{len(d1)} 个日频观测）",
                 "note": ("ICE BofA 分级 OAS 的差值。FRED 只提供近 3 年滚动窗口，"
                          "分位为 3 年口径，不能用于验证 2002 年以来的历史极值。"
