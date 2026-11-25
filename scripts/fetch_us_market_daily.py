@@ -762,42 +762,113 @@ def build_breadth(symbols: list[str], series: dict[str, list[tuple[str, float]]]
                     if universe_key != "sp500" else "全成分股口径；如需加速可 --breadth-universe sp100（约 15 秒，会高估广度）",
     }
 
+MULTPL_URL = "https://www.multpl.com/s-p-500-pe-ratio/table/by-month"
+# 文本代理只换传输通道，取回的仍是 multpl 同一张表。2026-11-25 实测：multpl 直连超时、
+# 走本地代理 TLS 握手被拒（schannel 35 / python UNEXPECTED_EOF），而 r.jina.ai 可 200 取回，
+# 且最新一期「Nov 23, 2026 †24.69」与 20261123 快照的 PE 24.69 逐位一致 —— 同源同序列，
+# 因此 10 年分位与 hist 连续，不构成口径变更。
+READER_PREFIX = "https://r.jina.ai/"
+_DATE_RE = r"([A-Za-z]{3}) (\d{1,2}), (\d{4})"
+# 10 年分位需要至少 120 个月度点；解析结果少于该数即视为取到残页，必须换通道而不是照算，
+# 否则「10 年分位」会被静默算成短窗口分位（一类不易察觉的错数）。
+MIN_PE_POINTS = 120
+
+
+def _is_estimate(raw_cell: str) -> bool:
+    return "†" in raw_cell
+
+
+def _multpl_points_html(html: str) -> list[tuple[str, float, bool]]:
+    """解析 multpl 月表 HTML。值单元格含 &#x2002; 等实体，取最后一个数字才是 PE。"""
+    pts = []
+    for r in re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", r, re.S)
+        if len(cells) < 2:
+            continue
+        date_txt = html_lib.unescape(re.sub(r"<[^>]+>", "", cells[0])).strip()
+        val_txt = html_lib.unescape(re.sub(r"<[^>]+>", "", cells[1])).strip()
+        m = re.match(_DATE_RE, date_txt)
+        nums = re.findall(r"\d+(?:\.\d+)?", val_txt)
+        if not (m and nums):
+            continue
+        dt = datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%b %d %Y")
+        pts.append((dt.strftime("%Y-%m-%d"), float(nums[-1]), _is_estimate(val_txt)))
+    return pts
+
+
+def _multpl_points_markdown(text: str) -> list[tuple[str, float, bool]]:
+    """解析 r.jina.ai 返回的同一张月表（Markdown 表格行）。非表格行与表头自动跳过。"""
+    pts = []
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        m = re.match(_DATE_RE, cells[0])
+        nums = re.findall(r"\d+(?:\.\d+)?", cells[1])
+        if not (m and nums):
+            continue
+        dt = datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%b %d %Y")
+        pts.append((dt.strftime("%Y-%m-%d"), float(nums[-1]), _is_estimate(cells[1])))
+    return pts
+
+
+def _is_estimate(raw_cell: str) -> bool:
+    return "†" in raw_cell
+
+
 def build_valuation(real10: float | None) -> dict | None:
-    """估值：标普500 滚动 PE（multpl 月度）+ 10年分位 + 盈利收益率/实际利率差。"""
+    """估值：标普500 滚动 PE（multpl 月度）+ 10年分位 + 盈利收益率/实际利率差。
+
+    主通道为 multpl 直连；失败时回退到文本代理读同一张表，`transport` 字段记录实际通道，
+    估值 note 与顶层 notes 都会带出，便于事后区分「真降级」与「换通道但数据同源」。
+    两条通道都失败才返回 None（此时前端显示「—」，由调用方写 notes）。
+    """
+    pts, transport, errs = [], None, []
     try:
-        html = http_get("https://www.multpl.com/s-p-500-pe-ratio/table/by-month").decode("utf-8", "replace")
-        rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S)
-        pts = []
-        for r in rows:
-            cells = re.findall(r"<td[^>]*>(.*?)</td>", r, re.S)
-            if len(cells) < 2:
-                continue
-            date_txt = html_lib.unescape(re.sub(r"<[^>]+>", "", cells[0])).strip()
-            val_txt = html_lib.unescape(re.sub(r"<[^>]+>", "", cells[1])).strip()
-            m = re.match(r"([A-Za-z]{3}) (\d{1,2}), (\d{4})", date_txt)
-            nums = re.findall(r"\d+(?:\.\d+)?", val_txt)
-            if not (m and nums):
-                continue
-            dt = datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%b %d %Y")
-            # 值单元格含 &#x2002; 等实体，取最后一个数字才是 PE
-            pts.append((dt.strftime("%Y-%m-%d"), float(nums[-1])))
-        if AS_OF:
-            pts = [p for p in pts if p[0] <= AS_OF]
-        if not pts:
-            return None
-        pts.sort()
-        pe = pts[-1][1]
-        hist = [v for _, v in pts[-120:]]
-        pctl = round(sum(1 for x in hist if x <= pe) / len(hist) * 100, 0)
-        ey = round(100 / pe, 2)
-        erp = round(ey - real10, 2) if real10 is not None else None
-        return {"pe": round(pe, 2), "pe_date": pts[-1][0], "pe_pct10y": pctl,
-                "earnings_yield": ey, "real10": real10, "erp_vs_real": erp,
-                "hist": [{"date": d, "pe": round(v, 2)} for d, v in pts[-120:]],
-                "note": "标普500 滚动 PE（multpl 月度，含 † 标注为估算值）；估值利差 = 盈利收益率 − 10Y 实际利率（按公式命名，非预期超额回报；十年分位主要来自月度 PE）"}
+        html = http_get(MULTPL_URL).decode("utf-8", "replace")
+        got = _multpl_points_html(html)
+        if len(got) >= MIN_PE_POINTS:
+            pts, transport = got, "direct"
+        else:
+            errs.append(f"direct: 仅解析出 {len(got)} 个月度点（< {MIN_PE_POINTS}），疑残页")
     except Exception as e:  # noqa: BLE001
-        print(f"  [warn] valuation: {e}", flush=True)
+        errs.append(f"direct: {e}")
+    if not pts:
+        try:
+            txt = http_get(READER_PREFIX + MULTPL_URL, timeout=45, retries=1).decode("utf-8", "replace")
+            got = _multpl_points_markdown(txt)
+            if len(got) >= MIN_PE_POINTS:
+                pts, transport = got, "reader"
+            else:
+                errs.append(f"reader: 仅解析出 {len(got)} 个月度点（< {MIN_PE_POINTS}），疑残页")
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"reader: {e}")
+    if not pts:
+        print(f"  [warn] valuation: {'; '.join(errs)}", flush=True)
         return None
+    if AS_OF:
+        pts = [p for p in pts if p[0] <= AS_OF]
+    if not pts:
+        return None
+    pts.sort()
+    pe, pe_date, est = pts[-1][1], pts[-1][0], pts[-1][2]
+    hist = [v for _, v, _ in pts[-120:]]
+    pctl = round(sum(1 for x in hist if x <= pe) / len(hist) * 100, 0)
+    ey = round(100 / pe, 2)
+    erp = round(ey - real10, 2) if real10 is not None else None
+    note = ("标普500 滚动 PE（multpl 月度，含 † 标注为估算值）；"
+            "估值利差 = 盈利收益率 − 10Y 实际利率（按公式命名，非预期超额回报；十年分位主要来自月度 PE）")
+    if transport == "reader":
+        note += "；本日 multpl 直连不可用，经文本代理取回同一张表（同源同序列，口径未变）"
+    if est:
+        note += "；最新一期带 † 为估算值"
+    return {"pe": round(pe, 2), "pe_date": pe_date, "pe_pct10y": pctl,
+            "earnings_yield": ey, "real10": real10, "erp_vs_real": erp,
+            "source": "multpl", "transport": transport,
+            "hist": [{"date": d, "pe": round(v, 2)} for d, v, _ in pts[-120:]],
+            "note": note}
 
 # 只保留对定价有直接影响的一类数据，过滤地区联储调查/资产负债表等噪声
 MACRO_KEYWORDS = ("CPI", "Core PCE", "PCE Price", "Nonfarm", "Unemployment Rate", "GDP",
@@ -2115,7 +2186,11 @@ def main() -> int:
     try:
         valuation = build_valuation(rates_block.get("real10") if rates_block else None)
         if valuation is None:
-            notes.append("估值：multpl PE 获取失败，显示「—」")
+            notes.append("估值：multpl PE 直连与文本代理均失败，显示「—」")
+        elif valuation.get("transport") == "reader":
+            # 换通道但同源：仍是 multpl 同一张月表，口径与 10 年分位连续，需与「真降级」区分
+            notes.append("估值：multpl 直连不可用，已改经文本代理取回同一张表（同源同序列，"
+                         "PE 口径与 10 年分位未变），非降级")
     except Exception as e:  # noqa: BLE001
         notes.append(f"估值：{e}")
     inflation = build_inflation_block()
