@@ -127,8 +127,12 @@ def validate(calls: dict) -> tuple[list[str], list[str]]:
             errs.append("macro_frame 必须是对象")
         else:
             for k in MACRO_FRAME_KEYS:
-                if not str(mf.get(k) or "").strip():
+                v = str(mf.get(k) or "").strip()
+                if not v:
                     errs.append(f"macro_frame.{k} 缺失或为空")
+                elif v.startswith("TODO"):
+                    # 草稿工具用 TODO 占位，防止未改写就被写进线上快照
+                    errs.append(f"macro_frame.{k} 仍是 TODO 占位，请先改写")
             rel = mf.get("relevance")
             if rel is not None and rel not in ALLOWED_RELEVANCE:
                 warns.append(f"macro_frame.relevance={rel!r} 非标准取值 {sorted(ALLOWED_RELEVANCE)}")

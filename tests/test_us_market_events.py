@@ -7,6 +7,7 @@
         consensus 覆盖率仅约 27%，故预期差只在同单位时给出，缺失不得当 0。
   A2 —— 研判加可选的四行（判断/新增/响应/验证点），缺失则前端不显示，不填空话。
 """
+import json
 import pathlib
 import sys
 import unittest
@@ -16,6 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import fetch_us_market_daily as us  # noqa: E402
 import apply_us_market_calls as ac  # noqa: E402
+import draft_us_market_macro_frame as dr  # noqa: E402
 
 
 class ParseEconValueTests(unittest.TestCase):
@@ -99,6 +101,57 @@ class MacroFrameValidationTests(unittest.TestCase):
     def test_frame_must_be_object(self):
         errs, _ = ac.validate(_calls(macro_frame="四行"))
         self.assertTrue(any("macro_frame" in e for e in errs))
+
+
+class DraftToolTests(unittest.TestCase):
+    """草稿工具：只自动填能推导的部分，判断一律留 TODO。"""
+
+    def test_new_info_lists_actuals(self):
+        s = {"events": {"items": [
+            {"date": "2026-11-21", "label": "Michigan Consumer Sentiment",
+             "actual": "51.5", "consensus": "51.0", "previous": "48.0"}]}}
+        t = dr.build_new_info(s)
+        self.assertIn("11-21", t)
+        self.assertIn("51.5", t)
+        self.assertIn("预期 51.0", t)
+        self.assertIn("TODO", t)          # 素材不等于判断，必须仍标注待改写
+
+    def test_new_info_without_actuals(self):
+        t = dr.build_new_info({"events": {"items": []}})
+        self.assertIn("TODO", t)
+        self.assertIn("无已公布数据", t)
+
+    def test_draft_inherits_cards_and_sig(self):
+        d = dr.build_draft({"calls": {"cards": [_card()], "sig": {"t": "结论", "b": "说明"}}},
+                           {"site": "观澜"})
+        self.assertEqual(len(d["cards"]), 1)
+        self.assertEqual(d["sig"]["t"], "结论")
+        self.assertIn("TODO", d["macro_frame"]["judgment"])
+        self.assertEqual(d["macro_frame"]["snapshot_ref"]["site"], "观澜")
+
+    def test_draft_requires_existing_calls(self):
+        with self.assertRaises(ValueError):
+            dr.build_draft({}, None)
+
+    def test_load_macro_ref_reads_asof_and_confidence(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            p = pathlib.Path(td) / "latest.json"
+            p.write_text(json.dumps({"asOf": "2026-11-24T15:06:43+08:00", "confidence": "中"},
+                                    ensure_ascii=False), encoding="utf-8")
+            ref = dr.load_macro_ref(p)
+        self.assertEqual(ref["site"], "观澜")
+        self.assertIn("2026-11-24", ref["as_of"])
+        self.assertEqual(ref["confidence"], "中")
+
+    def test_load_macro_ref_missing_file(self):
+        self.assertIsNone(dr.load_macro_ref(pathlib.Path("nope/latest.json")))
+
+    def test_apply_rejects_todo_placeholders(self):
+        mf = {"judgment": "TODO 本周判断", "new_info": "a",
+              "market_response": "b", "next_check": "c"}
+        errs, _ = ac.validate(_calls(macro_frame=mf))
+        self.assertTrue(any("TODO" in e for e in errs))
 
 
 if __name__ == "__main__":

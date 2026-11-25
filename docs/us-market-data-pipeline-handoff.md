@@ -440,6 +440,31 @@ CBOE 的 `_History.csv` 有两种列式：
   美股管线每天 07:00 必须跑成功，不该为一个引用多一个失败点。
 - 观测口径提醒：宏观判断可以连续几天相同，日报每天只更新后三行；平静日写短日报是正常状态。
 
+### 4f.17 macro_frame 草稿工具（2026-11-25）
+`scripts/draft_us_market_macro_frame.py` —— 把四行的填写成本压到「只写两句判断」。
+
+**自动填三项**（不需要人做的部分）：
+1. `snapshot_ref`：从观澜 `latest.json` 取 `asOf`、`confidence`、链接，并追加 `referenced_at`
+   （引用时刻）。`as_of` 与 `referenced_at` 同时保留，回看时才能回答「当时能拿到哪一版」。
+2. `new_info`：从快照自身的 `events.items` 汇总「过去 3 天已公布」的实际值，
+   拼成事实素材（含预期与前值）。**素材不等于判断**，文本以 `TODO` 开头强制人工改写。
+3. `cards` / `sig`：从目标日期的现有快照原样继承，避免手工重抄三张卡。
+
+**不填的三项**：`judgment`、`market_response`、`next_check`——这是研究结论，机器给不出来。
+
+**双保险**：草稿字段以 `TODO` 开头，`apply_us_market_calls.validate` 会拒绝含 `TODO` 的
+`macro_frame` 字段，未改写就 apply 直接失败。
+
+```bash
+python scripts/draft_us_market_macro_frame.py --date 20261124
+# 编辑 tmp/calls_20261124_draft.json，替换全部 TODO
+# 重命名为 tmp/calls_20261124.json 后
+python scripts/apply_us_market_calls.py --file tmp/calls_20261124.json --date 20261124
+```
+
+工具会先在终端打印观澜当期的 `mainConflict` 与 `summary` 摘要，作为写 `judgment` 的参考；
+不把它写进文件，避免「观澜的结论」被当成「美股站的判断」。
+
 ## 5. 已知工程坑
 
 0. **期货连续合约换月会污染相邻快照价差**：CL=F/GC=F 换月时，两日收盘价差会包含合约切换，不等于当日涨跌。
