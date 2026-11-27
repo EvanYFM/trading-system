@@ -102,13 +102,15 @@ symbols:
   # 关键语义：SC/EC 在行情链路必须保留（quote_only 有行情），在席位链路必须排除
   # （无席位页）。PD/PT 行情链路亦排除。2026-09-23 曾因误同步此处翻过车，勿重蹈。
   # SO（葵花籽油，2026-11-11 上市）：用户 2026-11-17 确认「不关注该品种」→ 两条链路同时排除。
+  # LI（氢氧化锂，2026-11-26 上市）：2026-11-27 源端仍无会员持仓（11-20～11-27 全 total=0），
+  #   且无板块映射（会归「其他商品」被过滤）；用户 2026-11-27 确认「也列入两条链路排除，维持 58」。
   # 此事属「品种不纳入本站宇宙」，与 SC/EC 的「有行情无席位」语义不同，不受上面那条禁令约束。
   exclusion_pipelines:
     # build_research_dashboard：共同排除 + 金融
     research_dashboard: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, IH, IF, IC, IM, T, TF, TL, TS]
     # fetch_fiona_market_quotes：共同排除 + PD/PT；SC/EC 必须保留
-    fiona_market_quotes: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, PD, PT, SO]
-    # fetch_fiona_seat_rankings：共同排除 + 无席位页品种（SC/EC/PD/PT）+ SO 不关注
-    fiona_seat_rankings: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, SC, EC, PD, PT, SO]
+    fiona_market_quotes: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, PD, PT, SO, LI]
+    # fetch_fiona_seat_rankings：共同排除 + 无席位页品种（SC/EC/PD/PT）+ SO/LI 不关注
+    fiona_seat_rankings: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, SC, EC, PD, PT, SO, LI]
     # fetch_tdx_market_quotes：共同排除 + 金融 + SC/EC/PD/PT（0921 首跑口径，待用户确认后调整）
     tdx_market_quotes: [CS, AD, PL, RR, CY, OP, RS, PF, PR, BC, SC, EC, PD, PT, IH, IF, IC, IM, T, TF, TL, TS]

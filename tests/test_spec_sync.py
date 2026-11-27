@@ -64,6 +64,16 @@ class SeatUniverseSyncTests(unittest.TestCase):
         for pipeline in ("fiona_market_quotes", "fiona_seat_rankings"):
             self.assertIn("SO", ts_config.excluded_symbols(pipeline))
 
+    def test_li_excluded_from_both_futures_pipelines(self):
+        """2026-11-27 用户确认「LI 也列入两条链路排除，维持 58」。
+
+        LI（氢氧化锂，2026-11-26 上市）源端无会员持仓（11-20～11-27 全 total=0）、
+        亦无板块映射，若不排除会把席位等待门槛从 56 抬到 57 而快照宇宙仍是 58。
+        与 SO 同属「不进本站宇宙」，改回前必须先拿到用户确认。
+        """
+        for pipeline in ("fiona_market_quotes", "fiona_seat_rankings"):
+            self.assertIn("LI", ts_config.excluded_symbols(pipeline))
+
     def test_yaml_mentions_single_source_rule(self):
         self.assertIn("唯一权威源", README_TEXT)
 
