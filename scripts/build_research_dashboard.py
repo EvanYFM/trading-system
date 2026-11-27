@@ -1176,14 +1176,46 @@ TREND_MONEY_BROKERS = ("海通", "东证", "永安")
 TREND_MONEY_WINDOWS = (1, 3, 5)
 
 
-def _broker_flows(report_date: str) -> dict[str, dict[str, float]]:
-    """{品种: {券商关键词: 当日净增减手数}}，只保留目标三家。"""
-    flows: dict[str, dict[str, float]] = {}
+def trend_money_driver(total: float, parts: dict[str, float]) -> str:
+    """净变动由「主动加仓」还是「对手方减仓」驱动。
+
+    多头净增可以来自加多，也可以来自空头回补；两者含义不同：
+    前者是新资金进场，后者只是空头撤退，往往不足以支撑趋势。
+    阈值取 1.5 倍，介于两可之间时标「混合」，不做过度解读。
+    """
+    if total > 0:
+        primary, secondary = parts["addLong"], parts["reduceShort"]
+    else:
+        primary, secondary = parts["addShort"], parts["reduceLong"]
+    if primary <= 0 and secondary <= 0:
+        return "无"
+    if primary >= secondary * 1.5:
+        return "加多驱动" if total > 0 else "加空驱动"
+    if secondary >= primary * 1.5:
+        return "减空驱动" if total > 0 else "减多驱动"
+    return "混合"
+
+
+def _broker_flows(report_date: str) -> dict[str, dict[str, dict[str, float]]]:
+    """{品种: {券商关键词: {net, addLong, reduceLong, addShort, reduceShort}}}。
+
+    只保留目标三家。拆开四个分项的原因（2026-11-27 用户要求）：
+    净额会把「减仓」伪装成方向——东证 A 当日减多 1,566、减空 2,298，
+    净 +732 读起来像加多，实际是双边撤退而非看多。
+    恒等式：net = addLong − reduceLong − addShort + reduceShort。
+    """
+    flows: dict[str, dict[str, dict[str, float]]] = {}
     for row in load_position_rows(report_date):
         broker = str(row.get("broker") or "")
         for key in TREND_MONEY_BROKERS:
             if key in broker:
-                flows.setdefault(str(row["symbol"]), {})[key] = number(row.get("flow_score"))
+                flows.setdefault(str(row["symbol"]), {})[key] = {
+                    "net": number(row.get("flow_score")),
+                    "addLong": number(row.get("add_long")),
+                    "reduceLong": number(row.get("reduce_long")),
+                    "addShort": number(row.get("add_short")),
+                    "reduceShort": number(row.get("reduce_short")),
+                }
     return flows
 
 
@@ -1230,10 +1262,13 @@ def build_trend_money(report_date: str, instruments: list[dict]) -> dict[str, ob
                 continue                      # 最新日就不全，不参与"共同"
             totals: dict[str, float] = {}
             present: dict[str, int] = {}
+            parts = {"addLong": 0.0, "reduceLong": 0.0, "addShort": 0.0, "reduceShort": 0.0}
             for key in TREND_MONEY_BROKERS:
-                values = [per_date[date].get(symbol, {}).get(key) for date in span]
-                present[key] = sum(1 for value in values if value is not None)
-                totals[key] = sum(value for value in values if value is not None)
+                entries = [per_date[date].get(symbol, {}).get(key) for date in span]
+                present[key] = sum(1 for entry in entries if entry is not None)
+                totals[key] = sum(entry["net"] for entry in entries if entry is not None)
+                for field in parts:
+                    parts[field] += sum(entry[field] for entry in entries if entry is not None)
             total = sum(totals.values())
             if not total:
                 continue
@@ -1246,6 +1281,9 @@ def build_trend_money(report_date: str, instruments: list[dict]) -> dict[str, ob
                 "total": round(total),
                 "amount": round(total * margin / 1e8, 2) if margin else None,
                 "brokers": {key: round(totals[key]) for key in TREND_MONEY_BROKERS},
+                # 四个分项（三家 × 窗口合计）。只给净额会把「双边减仓」读成方向。
+                "parts": {field: round(value) for field, value in parts.items()},
+                "driver": trend_money_driver(total, parts),
                 "missing": {key: window - present[key] for key in TREND_MONEY_BROKERS if present[key] < window},
             }
             signs = {value > 0 for value in totals.values() if value}

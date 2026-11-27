@@ -30,15 +30,23 @@ def instrument(symbol):
 
 
 def seat_rows(mapping):
-    """mapping: {(date, symbol): {broker: flow}} → load_position_rows 的返回形态。"""
+    """mapping: {(date, symbol): {broker: flow | dict}} → load_position_rows 的返回形态。
+
+    flow 给数字时只填 flow_score（净额）；给 dict 时可带四个分项。
+    """
     rows = []
     for (date, symbol), flows in mapping.items():
         for broker, flow in flows.items():
+            parts = flow if isinstance(flow, dict) else {"net": flow}
             rows.append({
                 "symbol": symbol,
                 "contract": f"{symbol}2701",
                 "broker": f"{broker}期货",
-                "flow_score": str(flow),
+                "flow_score": str(parts.get("net", 0)),
+                "add_long": str(parts.get("addLong", 0)),
+                "reduce_long": str(parts.get("reduceLong", 0)),
+                "add_short": str(parts.get("addShort", 0)),
+                "reduce_short": str(parts.get("reduceShort", 0)),
                 "date": date,
             })
     return rows
@@ -154,6 +162,63 @@ class TrendMoneyTests(unittest.TestCase):
         self.assertEqual(60, result["windows"]["1"]["inflow"][0]["total"])
         # 3 日窗口需要至少 2 天，只有 1 天数据 → 进 partial
         self.assertEqual([], result["windows"]["3"]["inflow"])
+
+    def test_parts_are_summed_across_brokers_and_window(self):
+        """四个分项独立累加，且恒等式 net = 加多 − 减多 − 加空 + 减空 成立。"""
+        mapping = {}
+        for date in DATES[-3:]:
+            mapping[(date, "CU")] = {
+                # net 必须与四要素自洽：200−50−20+70 = 200
+                "海通": {"net": 200, "addLong": 200, "reduceLong": 50, "addShort": 20, "reduceShort": 70},
+                "东证": {"net": 200, "addLong": 200, "reduceLong": 50, "addShort": 20, "reduceShort": 70},
+                "永安": {"net": 200, "addLong": 200, "reduceLong": 50, "addShort": 20, "reduceShort": 70},
+            }
+        row = self._run(mapping)["windows"]["3"]["inflow"][0]
+        parts = row["parts"]
+
+        scale = 3 * 3                                    # 3 家 × 3 天
+        self.assertEqual(200 * scale, parts["addLong"])
+        self.assertEqual(50 * scale, parts["reduceLong"])
+        self.assertEqual(20 * scale, parts["addShort"])
+        self.assertEqual(70 * scale, parts["reduceShort"])
+        self.assertEqual(200 * scale, row["total"])
+        # 恒等式：net = 加多 − 减多 − 加空 + 减空
+        self.assertEqual(row["total"],
+                         parts["addLong"] - parts["reduceLong"] - parts["addShort"] + parts["reduceShort"])
+
+    def test_driver_prefers_new_longs(self):
+        mapping = {}
+        for date in DATES[-3:]:
+            mapping[(date, "CU")] = {
+                broker: {"net": 1000, "addLong": 1000, "reduceLong": 0, "addShort": 0, "reduceShort": 10}
+                for broker in ("海通", "东证", "永安")
+            }
+        row = self._run(mapping)["windows"]["3"]["inflow"][0]
+
+        self.assertEqual("加多驱动", row["driver"])
+
+    def test_driver_detects_short_covering(self):
+        """净增主要来自空头回补时，不能读成新多进场。"""
+        mapping = {}
+        for date in DATES[-3:]:
+            mapping[(date, "CU")] = {
+                broker: {"net": 1000, "addLong": 20, "reduceLong": 0, "addShort": 0, "reduceShort": 980}
+                for broker in ("海通", "东证", "永安")
+            }
+        row = self._run(mapping)["windows"]["3"]["inflow"][0]
+
+        self.assertEqual("减空驱动", row["driver"])
+
+    def test_driver_mixed_when_neither_dominates(self):
+        mapping = {}
+        for date in DATES[-3:]:
+            mapping[(date, "CU")] = {
+                broker: {"net": 1000, "addLong": 600, "reduceLong": 0, "addShort": 0, "reduceShort": 500}
+                for broker in ("海通", "东证", "永安")
+            }
+        row = self._run(mapping)["windows"]["3"]["inflow"][0]
+
+        self.assertEqual("混合", row["driver"])
 
     def test_empty_input_is_safe(self):
         result = self._run({})
