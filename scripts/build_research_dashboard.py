@@ -1171,7 +1171,9 @@ def build_big_money_trend(history: list[dict]) -> dict[str, object]:
 # 趋势资金（2026-11-27 用户定）：海通、东证、永安三家以资金切换灵活、
 # 趋势跟随见长，单独汇成一个指标，看它们是否在**同一品种上同向加仓**。
 TREND_MONEY_BROKERS = ("海通", "东证", "永安")
-TREND_MONEY_WINDOWS = (3, 5, 10)
+# 2026-11-27 用户改为 1 / 3 / 5 日：三家偏短线切换，10 日窗口把节奏抹平了。
+# W=1 时「≥W−1 天有数据」退化为只看当日，符合"当天三家一起动"的本意。
+TREND_MONEY_WINDOWS = (1, 3, 5)
 
 
 def _broker_flows(report_date: str) -> dict[str, dict[str, float]]:

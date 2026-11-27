@@ -134,6 +134,27 @@ class TrendMoneyTests(unittest.TestCase):
         # 最近 5 天：海通 100+200+300+400+500 = 1500，东证 500，永安 500 → 2500
         self.assertEqual(2500, result["windows"]["5"]["inflow"][0]["total"])
 
+    def test_single_day_window_uses_only_latest(self):
+        """1 日窗口只看当日：前面几天的大额同向不能带进来。"""
+        mapping = {}
+        for date in DATES[:-1]:
+            mapping[(date, "CU")] = {"海通": 99999, "东证": 99999, "永安": 99999}
+        mapping[(DATES[-1], "CU")] = {"海通": 10, "东证": 20, "永安": 30}
+        result = self._run(mapping)
+
+        self.assertEqual(60, result["windows"]["1"]["inflow"][0]["total"])
+        # 5 日窗口把前 4 天的大额都算进来：4 × 99999 × 3 家 + 当日 60
+        self.assertEqual(99999 * 3 * 4 + 60, result["windows"]["5"]["inflow"][0]["total"])
+
+    def test_single_day_needs_no_history_quorum(self):
+        """W=1 时「≥W−1 天有数据」应为 0，即只要当日三家在榜即可判定。"""
+        mapping = {(DATES[-1], "CU"): {"海通": 10, "东证": 20, "永安": 30}}
+        result = self._run(mapping)
+
+        self.assertEqual(60, result["windows"]["1"]["inflow"][0]["total"])
+        # 3 日窗口需要至少 2 天，只有 1 天数据 → 进 partial
+        self.assertEqual([], result["windows"]["3"]["inflow"])
+
     def test_empty_input_is_safe(self):
         result = self._run({})
 
