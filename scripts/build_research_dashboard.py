@@ -990,6 +990,7 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         })
 
     tide_result = build_tide(instruments)
+    trend_money = build_trend_money(report_date, instruments)
 
     return {
         "date": report_date,
@@ -1028,6 +1029,7 @@ def build_snapshot(report_date: str) -> dict[str, object]:
         "tide": tide_result["buckets"],
         "tideExceptions": tide_result["exceptions"],
         "tideMeta": tide_result["meta"],
+        "trendMoney": trend_money,
         "keyEvents": key_events,
         "brokerHighlights": build_broker_highlights(contract_rows, margin_by_symbol),
         "seatFlow": build_seat_flow(report_date),
@@ -1163,6 +1165,109 @@ def build_big_money_trend(history: list[dict]) -> dict[str, object]:
         "asOf": str(latest.get("date") or ""),
         "windows": windows,
         "note": f"同向占比≥{BIG_MONEY_CONSISTENCY_MIN} 且 |N日净额|≥{BIG_MONEY_AMOUNT_MIN} 亿；各窗口按自身净额排序",
+    }
+
+
+# 趋势资金（2026-11-27 用户定）：海通、东证、永安三家以资金切换灵活、
+# 趋势跟随见长，单独汇成一个指标，看它们是否在**同一品种上同向加仓**。
+TREND_MONEY_BROKERS = ("海通", "东证", "永安")
+TREND_MONEY_WINDOWS = (3, 5, 10)
+
+
+def _broker_flows(report_date: str) -> dict[str, dict[str, float]]:
+    """{品种: {券商关键词: 当日净增减手数}}，只保留目标三家。"""
+    flows: dict[str, dict[str, float]] = {}
+    for row in load_position_rows(report_date):
+        broker = str(row.get("broker") or "")
+        for key in TREND_MONEY_BROKERS:
+            if key in broker:
+                flows.setdefault(str(row["symbol"]), {})[key] = number(row.get("flow_score"))
+    return flows
+
+
+def _seat_dates(report_date: str, count: int) -> list[str]:
+    """可用的席位文件日期（≤ 报告日），用于确定趋势资金的回看窗口。
+
+    直接从 data/*main_position_rows_*.csv 推导，而不是复用 snapshot history：
+    回填历史时快照可能不全，但席位文件是按日独立落盘的，更可靠。
+    """
+    seen: set[str] = set()
+    for path in (ROOT / "data").glob("*main_position_rows_*.csv"):
+        match = re.search(r"(\d{8})", path.stem)
+        if match and match.group(1) <= report_date:
+            seen.add(match.group(1))
+    return sorted(seen)[-count:]
+
+
+def build_trend_money(report_date: str, instruments: list[dict]) -> dict[str, object]:
+    """三家共同加多/加空。
+
+    口径与已知限制：
+    - 交易所只公布**前 20 名会员**，某家没上榜 ≠ 零持仓，因此「缺席」按缺失处理，
+      绝不当作 0 参与加总（否则会把"没数据"读成"没动作"）。
+    - 共同方向要求：最新交易日三家都在榜，且窗口内每家至少 W-1 天有数据，
+      且三家累计净增减同号。不满足的进 partial，标注缺口天数。
+    - 单位是手；金额另给估算（手数 × 每手保证金），但与行情合约可能不同月。
+    """
+    step = max(TREND_MONEY_WINDOWS)
+    dates = _seat_dates(report_date, step)
+    if not dates:
+        return {"asOf": "", "brokers": list(TREND_MONEY_BROKERS), "windows": {}}
+    per_date = {date: _broker_flows(date) for date in dates}
+    meta = {str(item["symbol"]): item for item in instruments}
+    latest = per_date[dates[-1]]
+
+    windows: dict[str, object] = {}
+    for window in TREND_MONEY_WINDOWS:
+        span = dates[-window:]
+        inflow: list[dict] = []
+        outflow: list[dict] = []
+        partial: list[dict] = []
+        for symbol, flows in latest.items():
+            if len(flows) < len(TREND_MONEY_BROKERS):
+                continue                      # 最新日就不全，不参与"共同"
+            totals: dict[str, float] = {}
+            present: dict[str, int] = {}
+            for key in TREND_MONEY_BROKERS:
+                values = [per_date[date].get(symbol, {}).get(key) for date in span]
+                present[key] = sum(1 for value in values if value is not None)
+                totals[key] = sum(value for value in values if value is not None)
+            total = sum(totals.values())
+            if not total:
+                continue
+            item = meta.get(symbol) or {}
+            margin = number((item.get("margin") or {}).get("perLot"))
+            row = {
+                "symbol": symbol,
+                "variety": item.get("variety") or symbol,
+                "sector": item.get("sector") or "",
+                "total": round(total),
+                "amount": round(total * margin / 1e8, 2) if margin else None,
+                "brokers": {key: round(totals[key]) for key in TREND_MONEY_BROKERS},
+                "missing": {key: window - present[key] for key in TREND_MONEY_BROKERS if present[key] < window},
+            }
+            signs = {value > 0 for value in totals.values() if value}
+            if len(signs) != 1 or len([v for v in totals.values() if v]) < 3:
+                partial.append(row)
+                continue
+            if any(present[key] < window - 1 for key in TREND_MONEY_BROKERS):
+                row["note"] = "窗口内上榜天数不足"
+                partial.append(row)
+                continue
+            (inflow if total > 0 else outflow).append(row)
+        key_fn = lambda entry: abs(float(entry["total"]))  # noqa: E731
+        windows[str(window)] = {
+            "inflow": sorted(inflow, key=key_fn, reverse=True),
+            "outflow": sorted(outflow, key=key_fn, reverse=True),
+            "partial": sorted(partial, key=key_fn, reverse=True)[:8],
+        }
+    return {
+        "asOf": dates[-1],
+        "brokers": list(TREND_MONEY_BROKERS),
+        "coverage": {"latestAllThree": len(latest), "universe": len(instruments)},
+        "note": "三家最新日均上榜、且窗口内每家至少 W-1 天有数据、累计同号，才计为共同方向；"
+                "未上榜按缺失处理，不当 0。",
+        "windows": windows,
     }
 
 
