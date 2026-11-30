@@ -74,26 +74,36 @@ def _calls(**extra):
 
 
 class MacroFrameValidationTests(unittest.TestCase):
+    """方案 A（2026-11-30）：判断与验证点由观澜带入，美股站只填 new_info + market_response。"""
+
     def test_absent_frame_is_allowed(self):
         errs, warns = ac.validate(_calls())
         self.assertEqual(errs, [])
 
     def test_complete_frame_passes(self):
-        mf = {"judgment": "通胀降温、增长尚稳", "new_info": "无新数据",
-              "market_response": "七巨头领涨、广度未改善",
-              "relevance": "低", "next_check": "5 日内广度回到 55%"}
+        mf = {"new_info": "11-21 密歇根通胀预期 3.7%（预期 4.3%）",
+              "market_response": "AI 链 −5.08pp、等权 +1.66pp，属结构性去 AI",
+              "relevance": "低"}
         errs, warns = ac.validate(_calls(macro_frame=mf))
         self.assertEqual(errs, [])
         self.assertEqual(warns, [])
 
     def test_missing_required_field_fails(self):
-        mf = {"judgment": "判断", "new_info": "无", "market_response": "响应"}  # 缺 next_check
+        mf = {"new_info": "无新数据"}          # 缺 market_response
         errs, _ = ac.validate(_calls(macro_frame=mf))
-        self.assertTrue(any("next_check" in e for e in errs))
+        self.assertTrue(any("market_response" in e for e in errs))
+
+    def test_legacy_judgment_only_warns(self):
+        # 旧四行残留不再报错，但要提示已改由观澜带入
+        mf = {"new_info": "a", "market_response": "b",
+              "judgment": "通胀降温", "next_check": "5 日内广度回到 55%"}
+        errs, warns = ac.validate(_calls(macro_frame=mf))
+        self.assertEqual(errs, [])
+        self.assertTrue(any("judgment" in w for w in warns))
+        self.assertTrue(any("next_check" in w for w in warns))
 
     def test_non_standard_relevance_only_warns(self):
-        mf = {"judgment": "a", "new_info": "b", "market_response": "c", "next_check": "d",
-              "relevance": "极高"}
+        mf = {"new_info": "a", "market_response": "b", "relevance": "极高"}
         errs, warns = ac.validate(_calls(macro_frame=mf))
         self.assertEqual(errs, [])
         self.assertTrue(any("relevance" in w for w in warns))
@@ -126,7 +136,9 @@ class DraftToolTests(unittest.TestCase):
                            {"site": "观澜"})
         self.assertEqual(len(d["cards"]), 1)
         self.assertEqual(d["sig"]["t"], "结论")
-        self.assertIn("TODO", d["macro_frame"]["judgment"])
+        # 方案 A 之后草稿不再产出 judgment：判断由观澜带入
+        self.assertNotIn("judgment", d["macro_frame"])
+        self.assertIn("TODO", d["macro_frame"]["market_response"])
         self.assertEqual(d["macro_frame"]["snapshot_ref"]["site"], "观澜")
 
     def test_draft_requires_existing_calls(self):
@@ -148,8 +160,7 @@ class DraftToolTests(unittest.TestCase):
         self.assertIsNone(dr.load_macro_ref(pathlib.Path("nope/latest.json")))
 
     def test_apply_rejects_todo_placeholders(self):
-        mf = {"judgment": "TODO 本周判断", "new_info": "a",
-              "market_response": "b", "next_check": "c"}
+        mf = {"new_info": "a", "market_response": "TODO 美股如何响应"}
         errs, _ = ac.validate(_calls(macro_frame=mf))
         self.assertTrue(any("TODO" in e for e in errs))
 

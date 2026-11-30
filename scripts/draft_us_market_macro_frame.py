@@ -74,11 +74,11 @@ def build_draft(snap: dict, ref: dict | None) -> dict:
         "cards": calls["cards"],
         "sig": calls["sig"],
         "macro_frame": {
-            "judgment": "TODO 本周宏观判断（一句，可连续多日相同）",
+            # 2026-11-30（方案 A）：judgment / next_check 改由观澜判断卡自动带入，不再手填。
+            # 美股站只负责「市场怎么响应」+「今天美股这边有什么新数据」。
             "new_info": build_new_info(snap),
-            "market_response": "TODO 美股如何响应（引用快照里的结构/广度/信用数据）",
+            "market_response": "TODO 美股如何响应（先看研判区顶部的市场侧参考读数：等权−市值 / 广度 / 板块 / HY OAS）",
             "relevance": None,
-            "next_check": "TODO 下个验证点：带阈值与时间窗，否则无法回收",
             "snapshot_ref": ref,
         },
     }
@@ -130,7 +130,7 @@ def main() -> int:
         pass
     print(f"  已公布素材：{build_new_info(snap)[:160]}")
     print("\n下一步：")
-    print(f"  1. 编辑 {out}，替换全部 TODO（judgment / market_response / next_check）")
+    print(f"  1. 编辑 {out}，替换 TODO（market_response）——判断与验证点已由观澜判断卡自动带入")
     print(f"  2. 重命名为 {out.with_name(out.name.replace('_draft', ''))}")
     print(f"  3. python scripts/apply_us_market_calls.py --file {out.with_name(out.name.replace('_draft', ''))} --date {date}")
     return 0

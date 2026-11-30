@@ -43,9 +43,12 @@ DEPLOY_DATA = REPO_ROOT.parent / "futures-workstation-deploy2" / "us-market" / "
 ALLOWED_CLS = {"over", "watch", "reduce"}
 ALLOWED_H = {"1D", "5D", "20D", "1D / 5D", "5D / 20D", "20-60D"}
 SIZING_CLS = {"reduce", "over"}
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 CN_TZ = timezone(timedelta(hours=8))
-MACRO_FRAME_KEYS = ("judgment", "new_info", "market_response", "next_check")
+# 2026-11-30 起（方案 A）：判断与验证点由观澜判断卡自动带入，不再手填。
+# 美股站只负责「市场怎么响应」——复述宏观判断必然漂移，且会与观澜原话冲突。
+MACRO_FRAME_KEYS = ("new_info", "market_response")
+MACRO_FRAME_LEGACY = ("judgment", "next_check")
 ALLOWED_RELEVANCE = {"高", "中", "低", "无关"}
 
 
@@ -133,6 +136,9 @@ def validate(calls: dict) -> tuple[list[str], list[str]]:
                 elif v.startswith("TODO"):
                     # 草稿工具用 TODO 占位，防止未改写就被写进线上快照
                     errs.append(f"macro_frame.{k} 仍是 TODO 占位，请先改写")
+            for k in MACRO_FRAME_LEGACY:
+                if str(mf.get(k) or "").strip():
+                    warns.append(f"macro_frame.{k} 已改由观澜判断卡自动带入，本字段前端不再渲染（保留不报错）")
             rel = mf.get("relevance")
             if rel is not None and rel not in ALLOWED_RELEVANCE:
                 warns.append(f"macro_frame.relevance={rel!r} 非标准取值 {sorted(ALLOWED_RELEVANCE)}")
