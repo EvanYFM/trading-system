@@ -627,6 +627,17 @@ python scripts/apply_us_market_calls.py --file tmp/calls_20261124.json --date 20
     若返回体只有 `Bill` 则属正常窗口状态；返回体为空或请求报错才是抓取失败。
     影响：中长期供给（发行额）当天不可引用；上一份快照里的拍卖条目**已滚出窗口，不得再复述金额**。
     与坑位 19 的区别：19 是「只剩 auction/fomc」＝宏观日历整段 403；本条是「auction 归零、macro 正常」。
+25. **单 symbol 失败的重取有代价，先看缺的是不是不可替代字段**（2026-12-01 实测）：该轮 Yahoo 随机失败
+    2–3 个标的（`WinError 10054` 连接重置 / `SSL: UNEXPECTED_EOF`），两轮落在**不同**标的上——
+    第一次缺 XLV（板块 + 离散度池 48/49）与 IEF（HYG/IEF 比值），重跑补齐这两项后却丢掉
+    `^VIX` / `^VIX3M` / `^RUT`：`vol.term` 变 null（按口径禁止判期限结构）、`vix` 整段「—」、
+    `shock` 恐慌模板失去输入——代价**远大于**缺一个板块 ETF。
+    **取舍顺序**：VIX/VIX3M（不可替代，期限结构与恐慌模板的唯一输入）> ^RUT > 单板块 ETF > 比值标的（IEF）；
+    只缺单板块或比值标的时直接发布并在汇报中声明，**不要为补一格整批重跑**。
+    重跑前先 `cp snapshots/<date>.json tmp/snap_<date>_before.json`，两版对比后择优保留；
+    回滚时须同步把 `snapshots/first/<date>.json` 与 `dashboard-meta.generatedAt` 对齐到所选版本的
+    `generated_at`（`first/` 是发布口径，不能与主文件不同源），再跑 `apply_us_market_calls.py`。
+    识别「是随机失败还是源站挂了」：`curl -s -m 25 -A "<UA>" <同一 URL>` 若 200 返回，属瞬时失败，可择机重取。
 
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
