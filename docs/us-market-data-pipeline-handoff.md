@@ -638,6 +638,24 @@ python scripts/apply_us_market_calls.py --file tmp/calls_20261124.json --date 20
     回滚时须同步把 `snapshots/first/<date>.json` 与 `dashboard-meta.generatedAt` 对齐到所选版本的
     `generated_at`（`first/` 是发布口径，不能与主文件不同源），再跑 `apply_us_market_calls.py`。
     识别「是随机失败还是源站挂了」：`curl -s -m 25 -A "<UA>" <同一 URL>` 若 200 返回，属瞬时失败，可择机重取。
+26. **财政部 CSV 整段 404 会让整个 `rates` 段为空，连带估值利差**（2026-12-01 实测，29 期中首例）：
+    该轮 `daily-treasury-rates.csv` 的 **2025 与 2026 两份年度文件同时 404**（`HTTP 404`，body 是
+    Treasury 的 404 页面，`Server: AmazonS3`、`X-Cache: Error from cloudfront`）；
+    **加随机 query 绕过缓存仍 404**，说明是源站对象缺失，不是 CDN 陈旧，重跑不会自愈。
+    对照：`TextView?...&field_tdr_date_value=2026` 页面仍 200，但表格由前端 JS 填充、**无内联数据**，
+    `/pages/xml?data=daily_treasury_yield_curve` 同样 404——**没有第二条官方日频通道可顶**。
+    **后果范围比「美债篇 B2/B3 显示「—」」更大**：`build_rates()` 失败使 `rates` 整段为 null，而
+    `valuation` 的 `real10` / `erp_vs_real` 取自 `rates_block["real10"]`，因此**估值利差也变 null**；
+    ACM 期限溢价在 `else` 分支内取数，一并缺失。`notes` 只有三条中文字面，不会单独提示估值侧连带。
+    **处理纪律**：
+    ① 当日快照照常发布（市场/板块/广度/流动性/估值PE/事件均不受影响），研判的利率卡须**显式声明
+       当日 10Y / 实际利率 / 20Y−30Y 一律不引用**，不得用 `inflation.latest`（滞后一日）冒充当日读数；
+    ② **不得**用 FRED `DGS*` / `DFII*` 临时拼一条曲线补进快照——`hist_10y`、`factor_hist` 会与
+       财政部口径不同源，违反 §4b 规则 13 的单一口径；
+    ③ **不得**为这一天单独 `--force` 重建：重建会把交易日刷成最新一天（§6 说明），且要重跑 apply；
+       次日正常采集时年度 CSV 若已恢复，12-01 会自动进入 `hist_10y`，只有当日快照缺这一段；
+    ④ 恢复判据：`curl -sS -o /dev/null -w "%{http_code}"` 对 **2025 与 2026 两份**都 200。
+       只 2026 恢复而 2025 仍 404 时，`curve_1y` 会退回「—」，需在汇报里单列。
 
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
