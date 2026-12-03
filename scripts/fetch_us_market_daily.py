@@ -331,6 +331,38 @@ def fred_series(series_id: str, limit: int = 30) -> list[tuple[str, float]]:
         print(f"  [warn] FRED {series_id}: {e}", flush=True)
         return []
 
+def fred_multi(series_ids: list[str]) -> dict[str, list[tuple[str, float]]]:
+    """FRED 多序列一次下载 → {id: [(YYYY-MM-DD, value)]}；失败返回 {}。
+
+    走 fredgraph.csv（不需要 API key）而非 observations API：后者一次只能一个 series_id，
+    13 条序列要 13 次往返。fredgraph 支持逗号分隔的多 id，一次返回同等数据。
+    同样不发 UA（原因见 fred_series；本机代理对浏览器式 UA 会整段断连）。
+    """
+    try:
+        url = ("https://fred.stlouisfed.org/graph/fredgraph.csv?id="
+               + ",".join(series_ids))
+        text = http_get(url, timeout=60, ua=False).decode("utf-8", "replace")
+        rows = [ln.split(",") for ln in text.strip().splitlines()]
+        if not rows or len(rows[0]) < 2:
+            return {}
+        header = rows[0]
+        out: dict[str, list[tuple[str, float]]] = {sid: [] for sid in header[1:]}
+        for r in rows[1:]:
+            if len(r) < len(header):
+                continue
+            d = r[0]
+            for sid, v in zip(header[1:], r[1:]):
+                if v in (".", ""):
+                    continue
+                try:
+                    out[sid].append((d, float(v)))
+                except ValueError:
+                    continue
+        return {k: as_of_truncate(sorted(v)) for k, v in out.items() if v}
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] FRED 多序列: {e}", flush=True)
+        return {}
+
 def last_v(s: list[tuple[str, float]]) -> float | None:
     return s[-1][1] if s else None
 
@@ -346,9 +378,90 @@ def value_on_or_before(s: list[tuple[str, float]], date: str) -> float | None:
             break
     return v
 
+# ---------------------------------------------------------------- 利率影子序列（FRED 口径）
+SHADOW_TENORS = [
+    ("1 Mo", "DGS1MO"), ("3 Mo", "DGS3MO"), ("6 Mo", "DGS6MO"), ("1 Yr", "DGS1"),
+    ("2 Yr", "DGS2"), ("3 Yr", "DGS3"), ("5 Yr", "DGS5"), ("7 Yr", "DGS7"),
+    ("10 Yr", "DGS10"), ("20 Yr", "DGS20"), ("30 Yr", "DGS30"),
+]
+
+def build_rates_shadow(rates_block: dict | None = None, hist_len: int = 260) -> dict | None:
+    """FRED 口径的利率影子序列，与财政部 rates 段并行存在、互不覆盖。
+
+    背景（2026-12-03，C 方案）：财政部 daily-treasury-rates.csv 导出端点整体失效
+    （全类型·全年份 404），rates 段整段为 null。FRED 的 DGS* / DFII10 直接转录同一张
+    Treasury par curve（同源），但发布滞后一个交易日。先并行一期、量化两源差值，
+    确认可切换后再改主源，避免 hist_10y / factor_hist 出现口径断点。
+
+    纪律：本段**不进入** hist_10y、factor_hist、估值利差与任何阈值判定，
+    只作为可审查的对照序列；前端不展示。
+    """
+    ids = [sid for _, sid in SHADOW_TENORS] + ["DFII10", "T10YIE"]
+    # 2026-12-03 实测：13 条 id 一次性请求时 fredgraph 静默丢掉最后一列（T10YIE 不在表头，
+    # 返回 12 列且无报错），故拆成两次：11 个名义期限 + 实际利率/盈亏平衡。
+    s: dict[str, list[tuple[str, float]]] = {}
+    s.update(fred_multi([sid for _, sid in SHADOW_TENORS]))
+    s.update(fred_multi(["DFII10", "T10YIE"]))
+    if not s or not s.get("DGS10"):
+        return None
+
+    def dt_of(sid: str) -> str | None:
+        x = s.get(sid) or []
+        return x[-1][0] if x else None
+
+    ref = dt_of("DGS10")  # 以 10Y 的观测日为主锚，其余期限取该日或之前最近值
+    curve = {}
+    for tenor, sid in SHADOW_TENORS:
+        v = value_on_or_before(s.get(sid) or [], ref)
+        if v is not None:
+            curve[tenor] = v
+    nom10 = curve.get("10 Yr")
+    real10 = value_on_or_before(s.get("DFII10") or [], ref)
+    be10_mkt = value_on_or_before(s.get("T10YIE") or [], ref)
+    be10_imp = round(nom10 - real10, 3) if (nom10 is not None and real10 is not None) else None
+
+    diffs = None
+    if rates_block and (rates_block.get("curve") or {}).get("date"):
+        tdate = datetime.strptime(rates_block["curve"]["date"], "%m/%d/%Y").strftime("%Y-%m-%d")
+        if tdate == ref:
+            cv = rates_block.get("curve") or {}
+            tmap = dict(zip(cv.get("tenors") or [], cv.get("values") or []))
+            def bp(a, b):
+                return None if (a is None or b is None) else round((a - b) * 100, 1)
+            diffs = {
+                "date": ref,
+                "nom10_bp": bp(nom10, tmap.get("10 Yr")),
+                "real10_bp": bp(real10, rates_block.get("real10")),
+                "be10_bp": bp(be10_imp, rates_block.get("breakeven10")),
+                "note": "影子值减财政部值，单位 bp；同日同期限才有意义",
+            }
+
+    return {
+        "source": "FRED DGS1MO…DGS30 / DFII10 / T10YIE",
+        "transport": "fredgraph.csv 合并下载",
+        "as_of": {sid: dt_of(sid) for _, sid in SHADOW_TENORS} | {
+            "DFII10": dt_of("DFII10"), "T10YIE": dt_of("T10YIE")},
+        "curve_date": ref,
+        "curve": curve,
+        "nom10": nom10,
+        "real10": real10,
+        "be10_market": be10_mkt,
+        "be10_implied": be10_imp,
+        "s2s10": (round(nom10 - curve["2 Yr"], 3)
+                  if nom10 is not None and curve.get("2 Yr") is not None else None),
+        "s3m10": (round(nom10 - curve["3 Mo"], 3)
+                  if nom10 is not None and curve.get("3 Mo") is not None else None),
+        "s20s30": (round(curve["20 Yr"] - curve["30 Yr"], 3)
+                   if curve.get("20 Yr") is not None and curve.get("30 Yr") is not None else None),
+        "hist_10y": [[d, v] for d, v in (s.get("DGS10") or [])[-hist_len:]],
+        "diff_vs_rates_bp": diffs,
+        "note": ("并行对照序列：与财政部 H.15 同源（FRED 的 DGS 直接转录 par curve），"
+                 "但发布滞后一个交易日。不进入 hist_10y / factor_hist / 估值利差 / 阈值判定，"
+                 "前端不展示；累计对照确认两源差值后再切换主源。"),
+    }
+
 def pctile_rank(vals: list[float], cur: float | None) -> float | None:
     """当前值在历史样本中的分位：0 = 样本最小值，100 = 最大值。
-
     用于「净流动性 5,825bn 到底算紧还是松」这类跨周期比较——
     绝对规模随美联储资产负债表扩张而抬升，只有分位能跨年份读。
     """
@@ -398,6 +511,50 @@ def build_liquidity_outlook(net: list[list], horizons: tuple[int, ...] = (4, 13)
         "note": ("机械外推，不是预测：用最近 4 周与 13 周的平均周变化各推一条，区间由两者包住。"
                  "不含税期、发债、债务上限等财政事件冲击，实际路径会偏离。"
                  "分位基于同一历史样本，用于回答「按这个速度，一个月/一季度的位置大概在哪」。"),
+    }
+
+# 信用分层（2026-11-25）：单看 HY OAS 只有水平，看不出「质量利差压缩 / 低质量恶化」的结构。
+# ICE BofA 分级 OAS，FRED 仅提供近 3 年滚动窗口（实测起点 2023-11-27，792 个日频观测），
+# 故分位只能标 3 年口径——不能用来验证 2002 年以来的历史极值。
+# 注意 ID 易错：BAMLH0A1HYBB = BB，BAMLH0A2HYB = Single-B（不是 BB）。
+# 2026-12-03 修正：AA 原写 BAMLC0A3CA，FRED 标题实为 **Single-A**（IG 分层是
+# AAA=BAMLC0A1CAAA / AA=BAMLC0A2CAA / A=BAMLC0A3CA / BBB=BAMLC0A4CBBB），
+# 导致 11-25 起 8 个快照把「BBB−A」标成「BBB−AA」（水平差约 11bp、分位一并失真）。
+# 现改用真 AA 序列；水平较此前高约 11bp，历史快照为旧口径，跨 12-03 比较时须认断点。
+DEFAULT_TIER_IDS = {"AA": "BAMLC0A2CAA", "BBB": "BAMLC0A4CBBB",
+                    "BB": "BAMLH0A1HYBB", "CCC": "BAMLH0A3HYC"}
+
+def build_credit_tiers(tier_ids: dict | None = None, window: int = 800) -> dict | None:
+    """信用分层利差（AA/BBB/BB/CCC 的 OAS 与两个差值），失败返回 None。
+
+    抽成模块级函数：主流程与 refresh_rates_shadow.py 共用同一实现，
+    避免回填脚本复制一份分位/差值逻辑后与主流程悄悄分叉。
+    """
+    tier_ids = tier_ids or DEFAULT_TIER_IDS
+    tiers = {k: fred_series(v, window) for k, v in tier_ids.items()}
+    if not all(tiers.get(k) for k in tier_ids):
+        return None
+    d1, d2 = spread_bp(tiers["BBB"], tiers["AA"]), spread_bp(tiers["CCC"], tiers["BB"])
+    if len(d1) <= 21 or len(d2) <= 21:
+        return None
+    return {
+        "bbb_aa_bp": d1[-1][1],
+        "ccc_bb_bp": d2[-1][1],
+        "bbb_aa_pctile": pctile_rank([x[1] for x in d1], d1[-1][1]),
+        "ccc_bb_pctile": pctile_rank([x[1] for x in d2], d2[-1][1]),
+        "bbb_aa_5d": round(d1[-1][1] - d1[-6][1], 1),
+        "ccc_bb_5d": round(d2[-1][1] - d2[-6][1], 1),
+        "levels": {k: last_v(tiers[k]) for k in tier_ids},
+        "date": d1[-1][0],
+        # 全量日频序列（近 3 年约 784 点，~14KB）：单个数字看不出「什么时候开始恶化」，
+        # 时间线要能回答「从哪个月起变成单边上行」。
+        "hist": [[d, v] for d, v in d2],
+        "window": f"{d1[0][0]} 起（{len(d1)} 个日频观测）",
+        "note": ("ICE BofA 分级 OAS 的差值。FRED 只提供近 3 年滚动窗口，"
+                 "分位为 3 年口径，不能用于验证 2002 年以来的历史极值。"
+                 "BBB−AA 走高=质量利差走阔（风险偏好下降）；CCC−BB 走高=低质量内部恶化。"
+                 "2026-12-03 口径修正：AA 此前误取 Single-A（BAMLC0A3CA），现已改用 "
+                 "BAMLC0A2CAA；本字段水平较 12-02 及更早快照高约 11bp，跨日比较须认此断点。"),
     }
 
 def spread_bp(a: list[tuple[str, float]], b: list[tuple[str, float]],
@@ -1806,13 +1963,8 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     # 原实现只有准备金的绝对规模，读者看不出「2.98 万亿」在历史上算多还是少。
     bank_assets = fred_series("TLAACBW027SBOG", 3000)
     hy = fred_series("BAMLH0A0HYM2", 60)
-    # 信用分层（2026-11-25）：单看 HY OAS 只有水平，看不出「质量利差压缩 / 低质量恶化」的结构。
-    # ICE BofA 分级 OAS，FRED 仅提供近 3 年滚动窗口（实测起点 2023-11-27，792 个日频观测），
-    # 故分位只能标 3 年口径——不能用来验证 2002 年以来的历史极值。
-    # 注意 ID 易错：BAMLH0A1HYBB = BB，BAMLH0A2HYB = Single-B（不是 BB）。
-    tier_ids = {"AA": "BAMLC0A3CA", "BBB": "BAMLC0A4CBBB",
-                "BB": "BAMLH0A1HYBB", "CCC": "BAMLH0A3HYC"}
-    tiers = {k: fred_series(v, 800) for k, v in tier_ids.items()}
+    # 信用分层与默认 ID 见模块级 DEFAULT_TIER_IDS / build_credit_tiers（2026-12-03 抽出，
+    # 供 refresh_rates_shadow.py 复用同一实现）。
     vix3m = fred_series("VXVCLS", 30)
 
     sofr_v, iorb_v = last_v(sofr), last_v(iorb)
@@ -1979,27 +2131,7 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     ]
 
     # 信用分层利差：比例与差值都只在同日有值时计算
-    credit_tiers = None
-    if all(tiers.get(k) for k in tier_ids):
-        d1, d2 = spread_bp(tiers["BBB"], tiers["AA"]), spread_bp(tiers["CCC"], tiers["BB"])
-        if len(d1) > 21 and len(d2) > 21:
-            credit_tiers = {
-                "bbb_aa_bp": d1[-1][1],
-                "ccc_bb_bp": d2[-1][1],
-                "bbb_aa_pctile": pctile_rank([x[1] for x in d1], d1[-1][1]),
-                "ccc_bb_pctile": pctile_rank([x[1] for x in d2], d2[-1][1]),
-                "bbb_aa_5d": round(d1[-1][1] - d1[-6][1], 1),
-                "ccc_bb_5d": round(d2[-1][1] - d2[-6][1], 1),
-                "levels": {k: last_v(tiers[k]) for k in tier_ids},
-                "date": d1[-1][0],
-                # 全量日频序列（近 3 年约 784 点，~14KB）：单个数字看不出「什么时候开始恶化」，
-                # 时间线要能回答「从哪个月起变成单边上行」。
-                "hist": [[d, v] for d, v in d2],
-                "window": f"{d1[0][0]} 起（{len(d1)} 个日频观测）",
-                "note": ("ICE BofA 分级 OAS 的差值。FRED 只提供近 3 年滚动窗口，"
-                         "分位为 3 年口径，不能用于验证 2002 年以来的历史极值。"
-                         "BBB−AA 走高=质量利差走阔（风险偏好下降）；CCC−BB 走高=低质量内部恶化。"),
-            }
+    credit_tiers = build_credit_tiers()
 
     return {
         "as_of": {"fred": max((x[-1][0] for x in (sofr, rrp, tga, walcl) if x), default=None),
@@ -2263,6 +2395,16 @@ def main() -> int:
         rates_block = None
         notes.append("财政部收益率曲线整体不可用，美债篇 B2/B3 显示「—」")
 
+    # 利率影子序列（2026-12-03）：与 rates 段并行，独立键、不覆盖、不进 hist 与估值。
+    rates_shadow = None
+    try:
+        rates_shadow = build_rates_shadow(rates_block)
+        if rates_shadow:
+            notes.append("利率影子序列：FRED（DGS*/DFII10/T10YIE）并行对照，存于 rates_shadow，"
+                         "不进 hist_10y 与估值、前端不展示，滞后一个交易日；确认两源差值后再切换主源")
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"利率影子序列：{e}")
+
     print("[5c/6] 真实广度 / 估值 / 事件日历…", flush=True)
     breadth, valuation = None, None
     try:
@@ -2358,6 +2500,7 @@ def main() -> int:
                    "note": "来源：Nasdaq 经济/财报日历（含市场一致预期与已公布实际值）· TreasuryDirect 拍卖 · Federal Reserve FOMC。"
                            "窗口含前 3 天，用于核对「今天有没有新数据」；预期值覆盖率有限，缺失标「—」。"},
         "rates": rates_block,
+        "rates_shadow": rates_shadow,
         "calls": None,  # 研判由后续流程补充，前端显示占位
     }
     # 冲击诊断（跨资产签名）+ 与上一交易日对比（标注新增/解除触发）

@@ -86,6 +86,14 @@
     页面用「新增/解除」标签+顶部对比行呈现，让每日看报表就能发现升级信号，无需推送（用户 2026-11-06 明确不要提醒）
   - **两套口径不可混用**：`shock.verdict` 是驱动层判断；`structure.regime` 是当日广度形态（`breadth_shape` 字段并列展示）。11-05 即「驱动层结构性去AI + 形态层全面回落」
   - 阈值为启发式（来源：2020 疫情、2023 SVB、2024 套息、2025 解放日、2011 降级对照），**只用于监控升级，不作预测**
+- `rates` / `rates_shadow`（2026-12-03 起）：`rates` 为财政部 H.15 同日曲线（正常路径）；
+  `rates_shadow` 为 FRED 口径并行对照序列，字段 `source / transport / as_of / curve_date / curve /
+  nom10 / real10 / be10_market / be10_implied / s2s10 / s3m10 / s20s30 / hist_10y / diff_vs_rates_bp`。
+  - **影子序列不进入** `hist_10y` / `factor_hist` / `valuation.real10` / 任何阈值判定，前端不展示。
+    唯一用途：`rates` 因源站故障为空时仍保留可审计的利率读数，并累计两源差值。
+  - 两源本质同源（FRED 的 DGS 直接转录 par curve），**重叠期差值实测 0bp**：2026-12-03 核对
+    10Y 259 期（2025-11-17→2026-11-30）、实际利率 60 期、盈亏平衡 60 期，全部 0.0bp；
+    唯一差别是发布滞后一个交易日。切换判据与步骤见坑位 28。
 - `inflation.{as_of,rates_as_of,rate_dates,latest{be10,real10,nom10,wti,gold,gold_oil,cpi_yoy,cpi_month},series{...},note,source}`
   - 日频 FRED 序列按**周频抽样**（每周最后观测，最多 300 点）；`cpi_yoy` 为月度同比（最多 27 个月）
   - **`latest` 的利率三件套取「三者共同最新日」**（`rates_as_of`）：FRED 的 `T10YIE` 常比 `DFII10/DGS10`
@@ -673,6 +681,44 @@ python scripts/apply_us_market_calls.py --file tmp/calls_20261124.json --date 20
        **处置纪律**：不逐日反复重试（三轮探测已排除瞬时故障）；不在未获指令时切换主源
        （改源会让 `hist_10y` / 因子序列出现口径断点，且与 §4b 规则 13 的单一口径冲突，
        需要一次性迁移方案而非临时补丁）；`rates=null` 按 ⑤ 的写法处置，逐日汇报单列。
+
+27. **信用分层把 Single-A 当成了 AA（2026-11-25 引入，8 期受影响，2026-12-03 修正）**：
+    `tier_ids["AA"]` 原写 `BAMLC0A3CA`，而 FRED 标题实为 **ICE BofA Single-A**；IG 分层的正确 ID 是
+    AAA=`BAMLC0A1CAAA` / AA=`BAMLC0A2CAA` / A=`BAMLC0A3CA` / BBB=`BAMLC0A4CBBB`。
+    后果分两层：
+    ① 水平错：`levels.AA` 显示 0.79（实为 A 级），真 AA 为 0.68；`bbb_aa_bp` 41bp 实为 BBB−A，
+       真 BBB−AA 为 52bp。
+    ② **分位方向反转（本坑最值钱的一条）**：BBB−A 为 41bp / **94.1 分位**（看似质量利差极宽、
+       「信用内部恶化」），BBB−AA 为 52bp / **28.5 分位**（实际偏窄）。根因是 A−AA 段被压到 11bp
+       （3 年 13.2 分位）——差值口径换了哪一档，结论可以完全相反。
+    **纪律**：引用分层差值前先确认序列 ID 的官方标题（`fred.stlouisfed.org/series/<id>` 的 `<title>`），
+    不要凭字母猜；`spread_bp` 只保证同日对齐，不保证档位正确。
+    修正方式：改 `DEFAULT_TIER_IDS`，**不重写历史快照**（`first/` 冻结副本保留原始版），
+    只在 `tiers.note` 与 `revisions` 里写明断点；跨 12-03 比较 BBB−AA 时必须认这 +11bp 的口径跳变。
+    逻辑已抽成 `build_credit_tiers()`，主流程与回填脚本共用，避免两处分叉。
+
+28. **`rates_shadow` 并行期与切换判据（2026-12-03 起的 C 方案）**：
+    财政部 CSV 导出端点在 12-01~12-03 持续整体失效，故先并行 FRED 口径、不改主源。
+    - 落库：采集脚本每次都会写 `rates_shadow`（两次 fredgraph 请求：11 个名义期限 + `DFII10/T10YIE`）。
+      **13 条 id 一次请求时 fredgraph 会静默丢掉最后一列**（返回 12 列、无报错），所以必须拆两次。
+    - 回填：`scripts/refresh_rates_shadow.py --date YYYYMMDD --compare YYYYMMDD --reason "..."`
+      只调 FRED，只改 `rates_shadow` 与 `liquidity.credit.tiers`，其余字段有断言保护；
+      追加一条 `revisions`（kind=patch），**不动 `snapshots/first/`**；`--compare` 会打印两源差值统计。
+    - 切换判据（三条同时满足才切）：① 影子连续 ≥3 个交易日有值且 `curve_date` 等于该快照交易日；
+      ② 与财政部重叠期差值 ≤1bp（12-03 已满足：0bp）；③ 切换需一次性重写 `hist_10y` / `hist_2y` /
+      `factor_hist` 并为来源变更写 note，不做逐日混源。
+    - 切换后 `rates_shadow` 保留至少 2 周做反向校验，再决定是否移除。
+
+29. **流动性卡的 over 条件：单点水平 → 三取二（2026-12-03 定规）**：
+    成因：11-25→12-01 的 HY OAS 收窄 26bp，同期 HY **有效收益率只降 3bp**（8.45%→8.42%），
+    隐含基准升 23bp；单看 12-01 是 OAS −9bp、HY 收益率 +4bp、基准 +13bp。
+    **利差是被无风险利率上行挤下来的，企业融资成本没降**——若按「HY OAS≤3.50 即转 over」，
+    会在国债收益率上行、信用补偿被压薄的位置发出进攻信号，方向恰好相反。
+    另两条事实：3.50 在 2026 年 241 个观测里有 232 天（96%）在其下方，3 年分位 91.8（偏宽位置）；
+    近 3 年日变动标准差 7.0bp，1bp 的距离只有 0.14σ，不构成信号。
+    **规则**：转 over 需三取二 —— ① HY OAS 连续 2 个观测 ≤3.50%；② HY OAS 20 日变化 ≤0；
+    ③ CCC−BB ≤1100bp。判「信用改善」的最低要求是 **OAS 与 HY 有效收益率同向下降**（信用债自身价格上涨），
+    而非只看到利差走窄。
 
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）
