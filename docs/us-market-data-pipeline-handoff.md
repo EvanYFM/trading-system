@@ -512,6 +512,32 @@ python scripts/apply_us_market_calls.py --file tmp/calls_20261124.json --date 20
 - **单券（如 ORCL）不做**：TRACE/彭博债券报价需授权，CDS 无免费日频源。
   用股价代理会把信用问题误读成股票问题。
 
+### 4f.19 美债曲线改官方 XML 源（2026-12-04）
+- **CSV 端点已死，XML 端点仍活**：`daily-treasury-rates.csv/{year}/all?type=...` 整体 404，
+  但 `.../interest-rates/pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value={year}`
+  返回 200（年度 357KB / 月度 5.3KB）。实测 2026 年 231 个交易日，完整曲线。
+- **实现**：`treasury_curve_xml()` 解析 Atom + `m:properties`，把 `BC_10YEAR` 映射成 `"10 Yr"`
+  （与 CSV 键名一致，下游零改动）；`treasury_curve()` 优先 XML、失败回退 CSV。
+- **顺带修一个潜伏 bug**：`curves_real[rd].get("10 YR")` 用了大写 R，而键是 `"10 Yr"`。
+  大小写不匹配让 **`real10` / `breakeven10` / `factor_hist.real` 一直是 null**，
+  与数据源无关——即便 CSV 可用时也没生效过。已改小写并加测试锁死（`test_tenor_keys_use_lowercase_r`）。
+- 2026-12-03 实测：名义 10Y **5.08%**、2Y 4.86%、30Y 5.42%；实际 10Y **2.95%**、
+  盈亏平衡 **2.13%**；s2s10 +0.22（未倒挂）；ACM 期限溢价 0.6505（12-02）。
+  与 FRED shadow 的 5.07 差 1bp，两源一致。
+- `rates_shadow` 保留不停：它是独立校验源，切换主源后仍用于发现单边异常。
+
+### 4f.20 AI 展示精简与催化周窗口（2026-12-04）
+- **AI 展示**：`ai_tech.stocks` 由 19 只减为每主题 1 只（成员表首只即龙头：NVDA / MSFT / ANET），
+  带 `lead: true`。**只精简展示，不改口径**——`themes` 的 d5/d20/up20_count 与 `DISPERSION_POOL`
+  仍用全部成员，否则「AI 等权篮子」会退化成单只股票涨跌。换龙头只需调 `AI_THEMES` 成员顺序。
+- **催化窗口**：由「未来两周滚动」改为「周六锚点的 7 天固定窗口」。
+  前端按快照日期算 `back = (getDay()+1) % 7` 得到最近周六，窗口 `[周六, 周六+7)`；
+  周六查看即刷新到下一周期，其余日期不变。窗口内已过事件保留但降透明度（opacity .45）。
+  **配套**：`fetch_macro_events(7, past_days=7)`、`past_floor` 由前 3 天放宽到前 7 天——
+  否则周五查看时窗口前半段（上周六至周三）根本不在 events 里。
+- **静态文案纠错**：`bv-desc` 原写「默认 S&P100 近似口径」，与实际（19/27 份快照为 sp500
+  全成分股）矛盾，改为「实际口径见下方数据口径行」；「未来两周」改「本周期」。
+
 ## 5. 已知工程坑
 
 0. **期货连续合约换月会污染相邻快照价差**：CL=F/GC=F 换月时，两日收盘价差会包含合约切换，不等于当日涨跌。

@@ -25,6 +25,7 @@ import re
 import sys
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -270,6 +271,76 @@ def ticker_block(series: list[tuple[str, float]], spx20: float | None, spark: in
     return block
 
 # ---------------------------------------------------------------- 财政部
+# 2026-12-04：CSV 导出端点（daily-treasury-rates.csv/{year}/all?type=...）整体 404，
+# 但同一站点的 **XML feed 仍可用**（年度 357KB / 月度 5.3KB，实测 200）。
+# XML 的期限字段名与 CSV 完全不同（BC_10YEAR vs "10 Yr"），这里做映射，
+# 让下游零改动——它只认 "10 Yr" 这类键。
+_TREASURY_NS = {
+    "a": "http://www.w3.org/2005/Atom",
+    "m": "http://schemas.microsoft.com/ado/2007/08/dataservices/metadata",
+    "d": "http://schemas.microsoft.com/ado/2007/08/dataservices",
+}
+_XML_NOM_TENOR = {
+    "BC_1MONTH": "1 Mo", "BC_2MONTH": "2 Mo", "BC_3MONTH": "3 Mo", "BC_4MONTH": "4 Mo",
+    "BC_6MONTH": "6 Mo", "BC_1YEAR": "1 Yr", "BC_2YEAR": "2 Yr", "BC_3YEAR": "3 Yr",
+    "BC_5YEAR": "5 Yr", "BC_7YEAR": "7 Yr", "BC_10YEAR": "10 Yr",
+    "BC_20YEAR": "20 Yr", "BC_30YEAR": "30 Yr",
+}
+_XML_REAL_TENOR = {
+    "TC_5YEAR": "5 Yr", "TC_7YEAR": "7 Yr", "TC_10YEAR": "10 Yr",
+    "TC_20YEAR": "20 Yr", "TC_30YEAR": "30 Yr",
+}
+
+def treasury_curve_xml(year: int, real: bool = False) -> dict[str, dict]:
+    """财政部 XML feed → { 'MM/DD/YYYY': {tenor: float} }，键名与 CSV 版一致。"""
+    kind = "daily_treasury_real_yield_curve" if real else "daily_treasury_yield_curve"
+    url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
+           f"?data={kind}&field_tdr_date_value={year}")
+    raw = http_get(url)
+    root = ET.fromstring(raw)
+    tmap = _XML_REAL_TENOR if real else _XML_NOM_TENOR
+    out: dict[str, dict] = {}
+    for entry in root.findall(".//a:entry", _TREASURY_NS):
+        props = entry.find(".//m:properties", _TREASURY_NS)
+        if props is None:
+            continue
+        dnode = props.find("d:NEW_DATE", _TREASURY_NS)
+        if dnode is None or not (dnode.text or "").strip():
+            continue
+        rec: dict[str, float | None] = {}
+        for child in props:
+            key = tmap.get(child.tag.split("}")[-1])
+            if not key:
+                continue
+            try:
+                rec[key] = float(child.text)
+            except (TypeError, ValueError):
+                rec[key] = None
+        try:
+            day = datetime.strptime(dnode.text[:10], "%Y-%m-%d")
+        except ValueError:
+            continue
+        out[day.strftime("%m/%d/%Y")] = rec
+    if AS_OF:
+        cut = datetime.strptime(AS_OF, "%Y-%m-%d")
+        out = {k: v for k, v in out.items() if datetime.strptime(k, "%m/%d/%Y") <= cut}
+    return out
+
+def treasury_curve(year: int, real: bool = False) -> dict[str, dict]:
+    """优先 XML，失败回退 CSV（CSV 端点大概率 404，仅作保险）。"""
+    try:
+        got = treasury_curve_xml(year, real)
+        if got:
+            return got
+        print(f"  [warn] treasury xml {year}@{'real' if real else 'nom'}: empty", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] treasury xml {year}@{'real' if real else 'nom'}: {e}", flush=True)
+    try:
+        return treasury_curve_csv(year, real)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [warn] treasury csv {year}: {e}", flush=True)
+        return {}
+
 def treasury_curve_csv(year: int, real: bool = False) -> dict[str, dict]:
     """{ 'MM/DD/YYYY': {tenor: float} }"""
     kind = "daily_treasury_real_yield_curve" if real else "daily_treasury_yield_curve"
@@ -2299,10 +2370,13 @@ def main() -> int:
     print("[4/6] 七巨头与 AI 科技股…", flush=True)
     mag7 = [{"ticker": s, "name": n, **ticker_block(series.get(s, []), spx20, spark=20)}
             for s, n in MAG7]
-    # ai_stocks 收录全部主题成员（含 NVDA/MSFT 等同时属七巨头者，前端按 ticker 合并）
-    ai_stocks = [{"ticker": s, "name": n, "theme": theme_key,
+    # 2026-12-04：展示列表精简为「每个细分领域 1 只龙头」，取成员表首只。
+    # **只精简展示，不改口径**：themes 的 d5/d20/up20_count 与离散度池仍用全部成员，
+    # 否则「AI 等权篮子」会退化成单只股票的涨跌。
+    # 想换龙头就调 AI_THEMES 里该主题的成员顺序（首只即展示位）。
+    ai_stocks = [{"ticker": s, "name": n, "theme": theme_key, "lead": True,
                   **ticker_block(series.get(s, []), spx20)}
-                 for theme_key, (_, members) in AI_THEMES.items() for s, n in members]
+                 for theme_key, (_, members) in AI_THEMES.items() for s, n in members[:1]]
     themes = []
     for theme_key, (theme_name, members) in AI_THEMES.items():
         blocks = [ticker_block(series.get(s, []), spx20) for s, _ in members]
@@ -2331,8 +2405,8 @@ def main() -> int:
     curves, curves_real = {}, {}
     for yr in (as_of_anchor().year - 1, as_of_anchor().year):
         try:
-            curves.update(treasury_curve_csv(yr))
-            curves_real.update(treasury_curve_csv(yr, real=True))
+            curves.update(treasury_curve(yr))
+            curves_real.update(treasury_curve(yr, real=True))
         except Exception as e:  # noqa: BLE001
             notes.append(f"财政部收益率曲线 {yr}：获取失败（{e}）")
     if curves:
@@ -2365,11 +2439,13 @@ def main() -> int:
         real10 = None
         if curves_real:
             rd = max(curves_real, key=lambda k: datetime.strptime(k, "%m/%d/%Y"))
-            real10 = curves_real[rd].get("10 YR")
+            # 2026-12-04：原来写 "10 YR"（大写 R），财务部的键是 "10 Yr"——
+            # 大小写不匹配导致 real10 恒为 None，实际利率与盈亏平衡从未有过值。
+            real10 = curves_real[rd].get("10 Yr")
         breakeven = round(nom10 - real10, 2) if (nom10 is not None and real10 is not None) else None
         # 三因子 60 日历史（名义/实际/盈亏平衡）
-        real_map = {datetime.strptime(k, "%m/%d/%Y").strftime("%Y-%m-%d"): v.get("10 YR")
-                    for k, v in curves_real.items() if v.get("10 YR") is not None}
+        real_map = {datetime.strptime(k, "%m/%d/%Y").strftime("%Y-%m-%d"): v.get("10 Yr")
+                    for k, v in curves_real.items() if v.get("10 Yr") is not None}
         nom_hist = series_of("10 Yr", 60)
         factor_hist = {
             "nominal": nom_hist,
@@ -2459,15 +2535,15 @@ def main() -> int:
                   | {s for _, members in AI_THEMES.values() for s, _ in members}
                   | {t for _, members in WATCHLIST.values() for t, _ in members})
     events = []
-    events += fetch_macro_events(7)
+    events += fetch_macro_events(7, past_days=7)
     events += fetch_treasury_auctions(14)
     events += fetch_fomc_dates()
     events += fetch_earnings_events(10, watch_syms)
     anchor = as_of_anchor()
     today = anchor.strftime("%Y-%m-%d")
-    # 2026-11-25：下界由「今天」放宽到「前 3 天」，让刚公布的事件（含 actual）留在列表里。
-    # 这是「今天有没有新数据」的可核查来源；只在 fetch_macro_events 的窗口内，不额外抓历史。
-    past_floor = (anchor - timedelta(days=3)).strftime("%Y-%m-%d")
+    # 2026-12-04：下界由「前 3 天」放宽到「前 7 天」。催化模块用「周六锚点的 7 天窗口」，
+    # 周五查看时要能显示上周六以来的全部事件；只留 3 天会让窗口前半段空掉。
+    past_floor = (anchor - timedelta(days=7)).strftime("%Y-%m-%d")
     events = [e for e in events if e.get("date") and e["date"] >= past_floor]
     if AS_OF:
         # 回放时再设上界：拍卖/财报接口是「实时 future 窗口」，不设上界会把 as-of 之后
