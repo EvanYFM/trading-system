@@ -4,7 +4,7 @@
 > 席位/品种口径唯一权威源：`config/seat_universe.yaml`（README 与 AGENTS 从同源守门）。
 > 日更操作历史与事故记录见 `docs/daily-data-update-handoff.md`。最后核对：2026-10-03。
 
-## 1. 管线结构（scripts/，36 个平铺脚本，无构建）
+## 1. 管线结构（[scripts/](scripts/)，脚本平铺，无构建）
 
 - **数据采集**（Fiona 主源，多源回退）：
   `fetch_fiona_market_quotes.py`（行情：snapshot + dominant 序列，13 次/天）·
