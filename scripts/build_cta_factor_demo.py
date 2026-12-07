@@ -84,18 +84,30 @@ def carry_factor(fundamentals: dict) -> tuple[float | None, list[str]]:
     # 旧写法先过滤 change 非空再取末 5 条：沪金这 5 条实际横跨 10-16 至 11-19，
     # 相加得 +3,870，而 11-12→11-19 五个交易日的真实净增只有 +1,494。
     # 活跃品种几乎每天都有变动、两者接近；不活跃品种会被严重放大，且不可跨品种比较。
-    stock_rows = [row for row in fundamentals.get("warehouseReceipt", []) if row.get("warehouse_receipt") is not None]
-    if len(stock_rows) >= 2:
-        window = stock_rows[-6:] if len(stock_rows) >= 6 else stock_rows
+    # 先取最近 6 个交易日，再要求窗口内每一天都有绝对量（FW-002）。
+    # 旧写法先过滤掉空值再取 6 条，等于用跨过缺口的首尾相减，
+    # 标签写「近5个交易日」而实际跨度更长。
+    raw_rows = fundamentals.get("warehouseReceipt", [])
+    stock_rows = raw_rows[-6:]
+    complete = len(stock_rows) >= 2 and all(row.get("warehouse_receipt") is not None for row in stock_rows)
+    if complete:
+        window = stock_rows
         delta = float(window[-1]["warehouse_receipt"]) - float(window[0]["warehouse_receipt"])
+        # scale 用约 20 日的日变动中位数，只取两端都有绝对量的相邻对。
+        # 注意不能复用上面的 6 日窗口：那会把 scale 压成 5 个值，
+        # 导致所有品种的 carry 分数同时漂移（本轮实测误伤 43 个品种）。
+        scale_rows = raw_rows[-21:]
         daily = [
             float(later["warehouse_receipt"]) - float(earlier["warehouse_receipt"])
-            for earlier, later in zip(stock_rows[-21:-1], stock_rows[-20:])
+            for earlier, later in zip(scale_rows[:-1], scale_rows[1:])
+            if earlier.get("warehouse_receipt") is not None and later.get("warehouse_receipt") is not None
         ]
         nonzero = [abs(value) for value in daily if value]
         scale = statistics.median(nonzero) if nonzero else 1.0
         parts.append(math.tanh(-delta / max(scale * 3, 1)))
         evidence.append(f"近5个交易日仓单净变 {delta:+,.0f}（{window[0].get('sourceDate')}→{window[-1].get('sourceDate')}）")
+    elif raw_rows:
+        evidence.append("仓单窗口内有缺披露，仓单部分不计入（基差仍计）")
     return (sum(parts) / len(parts), evidence) if parts else (None, evidence)
 
 

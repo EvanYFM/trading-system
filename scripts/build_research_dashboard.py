@@ -361,6 +361,26 @@ def technical_index(payload: dict[str, object]) -> dict[str, dict[str, object]]:
     return indexed
 
 
+def normalize_warehouse_history(indexed: dict[str, list[dict[str, object]]]) -> dict[str, list[dict[str, object]]]:
+    """仓单缺失语义归一化（2026-12-07 运维周报 FW-002）。
+
+    上游东方财富在「绝对量为空」时仍会给出非零 ADDCHANGE：
+    20261204 文件 1806 行里有 34 行如此，豆粕 2026-11-30 就是
+    绝对量空、变化量 −33,549（恰好等于把空值当 0 减出来）。
+
+    我们无法区分「真零」与「未披露」——近 5 份源文件里显式 0 出现 0 次，
+    源端一律用空值表达。因此不猜：change 置 None，原值留在 sourceChange，
+    并标 levelMissing，让前端显示「源端缺披露」而不是一个没有基准的变动。
+    """
+    for rows in indexed.values():
+        for row in rows:
+            if row.get("warehouse_receipt") is None:
+                row["sourceChange"] = row.get("change")
+                row["change"] = None
+                row["levelMissing"] = True
+    return indexed
+
+
 def market_history(rows: list[dict[str, str]], report_date: str, value_fields: tuple[str, ...]) -> dict[str, list[dict[str, object]]]:
     indexed: dict[str, list[dict[str, object]]] = defaultdict(list)
     iso_date = f"{report_date[:4]}-{report_date[4:6]}-{report_date[6:]}"
@@ -829,7 +849,9 @@ def build_snapshot(report_date: str) -> dict[str, object]:
     warehouse_file = latest_dated_file("eastmoney_warehouse_receipts_*.csv", report_date)
     mysteel_fact_file = latest_dated_file("mysteel_fundamental_facts_*.csv", report_date)
     basis_by_symbol = market_history(read_csv(basis_file) if basis_file else [], report_date, ("spot_price", "main_price", "basis", "basis_pct"))
-    warehouse_by_symbol = market_history(read_csv(warehouse_file) if warehouse_file else [], report_date, ("warehouse_receipt", "change"))
+    warehouse_by_symbol = normalize_warehouse_history(
+        market_history(read_csv(warehouse_file) if warehouse_file else [], report_date, ("warehouse_receipt", "change"))
+    )
     contract_rows = read_csv(institutional_dir / "contract_rows.csv")
     broker_groups = {row.get("broker", ""): row.get("group", "") for row in contract_rows if row.get("broker")}
     full_position_rows = load_position_rows(report_date)
@@ -1019,7 +1041,13 @@ def build_snapshot(report_date: str) -> dict[str, object]:
             "mysteelFundamentalSourceFile": mysteel_fact_file.name if mysteel_fact_file else "",
             "wuxingSourceFile": wuxing_file.name if wuxing_file else "",
             "basisCoveredCount": sum(1 for item in instruments if item["fundamentals"]["basis"]),
+            # 仓单拆两个口径（FW-002）：只把「有最新值」当覆盖会让数字从 55 掉到 45，
+            # 读者会误以为退步；实际是 10 个品种最新一条未披露。两个数并列更诚实。
             "warehouseCoveredCount": sum(1 for item in instruments if item["fundamentals"]["warehouseReceipt"]),
+            "warehouseLatestCount": sum(
+                1 for item in instruments
+                if (item["fundamentals"]["warehouseReceipt"] or [{}])[-1].get("warehouse_receipt") is not None
+            ),
             "fundamentalSourcePlanCount": sum(1 for item in instruments if item["fundamentals"]["sourcePlan"]),
             "mysteelFundamentalCoveredCount": sum(1 for item in instruments if item["fundamentals"]["facts"]),
         },

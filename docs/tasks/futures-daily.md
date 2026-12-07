@@ -7,7 +7,7 @@
 ## 执行与续跑
 
 1. 同步源码和部署仓的 main，确认中国期货交易日。盘后取数，休市记录“无需更新”。检查当日快照是否存在；补录和重建要先区分，保留原版本。以下把 YYYYMMDD 和部署仓路径换为实值。
-2. 常规整链在源码根运行 `make daily REPORT_DATE=YYYYMMDD DEPLOY_DIR="/path/to/futures-workstation"`。若处在交易所席位披露窗口，先依次运行 `make quotes REPORT_DATE=YYYYMMDD` 和 `make daily-wait REPORT_DATE=YYYYMMDD`。正常截止 18:30，北京时间，仅差一个发布单元可宽限一小时。退出 2 先补行情，退出 1 核对超时、报告日及缺失交易所。
+2. 常规整链在源码根运行 `make daily REPORT_DATE=YYYYMMDD DEPLOY_DIR="/path/to/futures-workstation"`。若处在交易所席位披露窗口，先依次运行 `make quotes REPORT_DATE=YYYYMMDD` 和 `make daily-wait REPORT_DATE=YYYYMMDD`。正常截止 19:00，北京时间，仅差一个发布单元可宽限至 20:00。退出 2 先补行情，退出 1 核对超时、报告日及缺失交易所。
 3. 主源为 Fiona。只在符合交接手册的覆盖缺口时用 `make daily-merge`，传入相同报告日和部署目录，按报告日行情核对需覆盖的主力合约；保持补充品种白名单。该目标执行的步骤少于 daily，逐项核实 metals、backtest 和 smoke 是否有本轮有效产物或检查；缺什么补对应 Make 目标，必要时重建受影响的候选快照。采集后中断，把同日行情、席位、合并源标记及已完成的 Make 目标记入回执。
 4. 在 `output/research_dashboard/` 对账。夜盘补录检查行情底表和快照的来源日期，所有适用行与报告日一致；遇到跨日混合走手册的日线序列回退。按当前品种配置验覆盖，抽查精确合约的净多/净空前五。品种从缺席位恢复时，把代表性经纪商的持仓与当日机构报表 contract_rows 聚合对账，防止重复追加。
 5. 对候选目录执行 `make test`、`make smoke`、`make artifacts DEPLOY_DIR="/path/to/futures-workstation"`（整链已执行且产物未改可复用结果）。smoke 输出 skip 时记“未验证”。检查 run-manifest 与 dashboard-meta 的最新日、日期集合和数量一致，既有历史仍可选。
