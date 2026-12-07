@@ -1201,3 +1201,28 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
   margin-top: 1px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .trendmoney-block .sector-item { row-gap: 1px; padding: 7px 0; }
+
+/* 金属板块观察（2026-12-07） */
+.metals-core { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }
+.metal-card { padding: 12px 14px; background: var(--paper-soft); border-left: 2px solid var(--line-strong); }
+.metal-card header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.metal-card header strong { font-size: 15px; }
+.metal-card header small { display: block; font-size: 10.5px; color: var(--muted); }
+.metal-price { text-align: right; }
+.metal-price strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.metal-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 8px; }
+.metal-metrics small { display: block; font-size: 10px; color: var(--muted); }
+.metal-metrics strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+.metal-card footer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.metal-calm { font-size: 10.5px; color: var(--muted); }
+.metal-asof { margin-left: auto; font-size: 10px; color: var(--muted); }
+.metals-ratios { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 12px 0; }
+.ratio-card { padding: 12px 14px; border: 0.5px solid var(--line); }
+.ratio-card > div:first-child { display: flex; align-items: baseline; gap: 10px; }
+.ratio-card small { font-size: 10.5px; color: var(--muted); }
+.ratio-card strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.ratio-meta { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0; font-size: 10.5px; color: var(--muted); }
+.ratio-bar { height: 3px; background: var(--line); }
+.ratio-bar span { display: block; height: 3px; background: var(--ink); }
+.metals-table td { font-variant-numeric: tabular-nums; }
+.metal-flag { display: inline-block; margin-right: 4px; font-size: 10px; color: #8a5a00; }

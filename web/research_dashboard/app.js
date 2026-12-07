@@ -229,6 +229,73 @@ function renderTide() {
     + `合计 ${meta.total} 个品种。`;
 }
 
+/* 五 金属板块观察（2026-12-07 用户需求 ①②③）
+   不做成本曲线四象限：需要按产能分位数的现金成本（S&P Global 授权），
+   本系统没有该来源，画出来等于编数字。这里只用行情、席位、基差、仓单。 */
+function metalsFlagTag(flag) {
+  const tone = flag.includes("席位多") ? "is-bull" : flag.includes("席位空") ? "is-bear" : "tag-warn";
+  return `<span class="tag ${tone}">${escapeHtml(flag)}</span>`;
+}
+
+function renderMetals() {
+  const data = currentSnapshot().metals;
+  if (!data || !(data.cross || []).length) {
+    $("#metalsCore").innerHTML = `<div class="detail-empty">该快照没有金属板块数据。</div>`;
+    $("#metalsRatios").innerHTML = "";
+    $("#metalsCross").innerHTML = "";
+    return;
+  }
+  $("#metalsNote").textContent = data.note || "";
+
+  const metric = (label, value, cls) => `<div><small>${label}</small><strong class="${cls || ""}">${value}</strong></div>`;
+  $("#metalsCore").innerHTML = (data.core || []).map((row) => `
+    <article class="metal-card">
+      <header>
+        <div><strong>${escapeHtml(row.variety)}</strong><small>${escapeHtml(row.symbol)} · ${escapeHtml(row.group)}</small></div>
+        <div class="metal-price"><strong>${row.close == null ? "—" : numeric(row.close).toLocaleString("zh-CN", {maximumFractionDigits: 2})}</strong><small class="${signClass(row.ret20)}">20日 ${row.ret20 == null ? "—" : formatSigned(row.ret20, 1) + "%"}</small></div>
+      </header>
+      <div class="metal-metrics">
+        ${metric("趋势", row.trend == null ? "—" : formatSigned(row.trend), row.trend == null ? "" : signClass(row.trend))}
+        ${metric("席位", row.seat == null ? "—" : formatSigned(row.seat), row.seat == null ? "" : signClass(row.seat))}
+        ${metric("基差", row.basisPct == null ? "—" : formatSigned(row.basisPct, 2) + "%", row.basisPct == null ? "" : signClass(row.basisPct))}
+        ${metric("仓单", row.warehouse == null ? "—" : numeric(row.warehouse).toLocaleString("zh-CN", {maximumFractionDigits: 0}))}
+        ${metric("CTA", row.cta == null ? "—" : formatSigned(row.cta), row.cta == null ? "" : signClass(row.cta))}
+        ${metric("恢复状态", escapeHtml(row.recovery || "—"))}
+      </div>
+      <footer>${(row.flags || []).map(metalsFlagTag).join("") || `<span class="metal-calm">价格、席位、基差同向</span>`}${row.basisDate ? `<small class="metal-asof">基差截至 ${escapeHtml(row.basisDate)}</small>` : ""}</footer>
+    </article>`).join("");
+
+  $("#metalsRatios").innerHTML = Object.values(data.ratios || {}).map((ratio) => `
+    <article class="ratio-card">
+      <div><small>${escapeHtml(ratio.label)}</small><strong>${ratio.value}</strong></div>
+      <div class="ratio-meta">
+        <span class="${signClass(ratio.change20)}">20日 ${formatSigned(ratio.change20, 1)}</span>
+        <span>${ratio.window} 日区间 ${ratio.low} ~ ${ratio.high}</span>
+        <span class="ratio-pct">当前分位 <b>${ratio.percentile}%</b></span>
+      </div>
+      <div class="ratio-bar"><span style="width:${Math.max(2, Math.min(100, ratio.percentile))}%"></span></div>
+    </article>`).join("");
+
+  const order = ["贵金属", "工业金属", "新能源金属", "黑色与铝链"];
+  const rows = [...(data.cross || [])].sort((left, right) => {
+    const delta = order.indexOf(left.group) - order.indexOf(right.group);
+    return delta !== 0 ? delta : (left.ret20 ?? 0) - (right.ret20 ?? 0);
+  });
+  $("#metalsCross").innerHTML = `<table class="instrument-table metals-table"><thead><tr><th>品种</th><th>组别</th><th>10日</th><th>20日</th><th>趋势</th><th>席位</th><th>基差</th><th>CTA</th><th>信号</th><th>背离</th></tr></thead><tbody>${rows.map((row) => `
+    <tr data-open-symbol="${escapeHtml(row.symbol)}">
+      <td><strong>${escapeHtml(row.variety)}</strong><small>${escapeHtml(row.symbol)}</small></td>
+      <td>${escapeHtml(row.group)}</td>
+      <td class="${signClass(row.ret10)}">${row.ret10 == null ? "—" : formatSigned(row.ret10, 1) + "%"}</td>
+      <td class="${signClass(row.ret20)}">${row.ret20 == null ? "—" : formatSigned(row.ret20, 1) + "%"}</td>
+      <td class="${signClass(row.trend)}">${row.trend == null ? "—" : formatSigned(row.trend)}</td>
+      <td class="${signClass(row.seat)}">${row.seat == null ? "—" : formatSigned(row.seat)}</td>
+      <td class="${signClass(row.basisPct)}">${row.basisPct == null ? "—" : formatSigned(row.basisPct, 2) + "%"}</td>
+      <td class="${signClass(row.cta)}">${row.cta == null ? "—" : formatSigned(row.cta)}</td>
+      <td>${escapeHtml(row.signal || "—")}</td>
+      <td>${(row.flags || []).map((flag) => `<span class="metal-flag">${escapeHtml(flag)}</span>`).join("") || "—"}</td>
+    </tr>`).join("")}</tbody></table>`;
+}
+
 /* 四之二 趋势资金：海通 / 东证 / 永安三家的共同加多与加空（2026-11-27 用户定）。
    这三家资金切换灵活、偏趋势跟随，单独合成一个指标看"是否在同一品种上同向加仓"。
    窗口只有 3/5/10 日——与上面的 5/10/20 分开，因为这里关心的是短期共振。 */
@@ -1308,6 +1375,7 @@ function renderAll() {
   renderCorePanorama();
   renderBigMoneyTrend();
   renderTrendMoney();
+  renderMetals();
   renderSeatFlow();
   renderBrokerHighlights();
   renderOverviewStatus();
@@ -1328,6 +1396,7 @@ function switchView(view) {
   if (view === "history") renderHistory();
   if (view === "decisions") { renderDecisionView(); renderHistoryView(); }
   if (view === "cta") renderCta();
+  if (view === "metals") renderMetals();
 }
 
 function setDate(date) {
@@ -1716,7 +1785,7 @@ Promise.all([
     renderAll();
     const viewParams = new URLSearchParams(window.location.search);
     const viewParam = viewParams.get("view");
-    if (viewParam && ["overview", "detail", "instruments", "cta", "history", "decisions"].includes(viewParam)) switchView(viewParam);
+    if (viewParam && ["overview", "detail", "instruments", "cta", "metals", "history", "decisions"].includes(viewParam)) switchView(viewParam);
     const journalParam = viewParams.get("historySymbol");
     if (journalParam) { state.historyJournalSymbol = journalParam.toUpperCase(); if (state.view === "decisions") renderHistoryView(); }
     /* 打开页面自动双向同步一次私有数据仓(有 Token 时):远端新记录并入、本地新写推上去 */

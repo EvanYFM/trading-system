@@ -1339,10 +1339,127 @@ def build_trend_money(report_date: str, instruments: list[dict]) -> dict[str, ob
     }
 
 
+METAL_GROUPS = (
+    ("贵金属", ("AU", "AG")),
+    ("工业金属", ("CU", "AL", "ZN", "PB", "NI", "SN")),
+    ("新能源金属", ("LC", "SI")),
+    ("黑色与铝链", ("AO", "SS", "I")),
+)
+METAL_CORE = ("AU", "AG", "CU")
+RATIO_WINDOW = 60
+
+
+def _close_series(history: list[dict], symbol: str) -> list[float]:
+    values: list[float] = []
+    for snapshot in history:
+        for item in snapshot.get("instruments", []):
+            if item.get("symbol") != symbol:
+                continue
+            close = (item.get("quote") or {}).get("close")
+            if close:
+                values.append(float(close))
+    return values
+
+
+def _percentile(values: list[float], current: float) -> int | None:
+    if not values:
+        return None
+    return round(100 * sum(1 for value in values if value <= current) / len(values))
+
+
+def _metal_flags(ret20: float | None, seat: float | None, basis: float | None) -> list[str]:
+    """背离标签：价格、席位、基差三者方向不一致时点出来。
+
+    只用「明显不一致」的组合，避免每个品种都挂满标签而失去筛选意义。
+    """
+    flags: list[str] = []
+    if ret20 is not None and seat is not None:
+        if ret20 <= -3 and seat >= 50:
+            flags.append("价格跌·席位多")
+        elif ret20 >= 3 and seat <= -50:
+            flags.append("价格涨·席位空")
+    if ret20 is not None and basis is not None:
+        if basis >= 3 and ret20 <= -3:
+            flags.append("现货升水·期货跌")
+        elif basis <= -1 and ret20 >= 3:
+            flags.append("现货贴水·期货涨")
+    return flags
+
+
+def build_metals(snapshot: dict, history: list[dict]) -> dict[str, object]:
+    """金属板块观察。全部字段来自现有快照，不引入外部成本数据。"""
+    instruments = {str(item["symbol"]): item for item in snapshot.get("instruments", [])}
+    cta = {str(row["symbol"]): row for row in snapshot.get("cta", [])}
+    rows: list[dict] = []
+    for group, symbols in METAL_GROUPS:
+        for symbol in symbols:
+            item = instruments.get(symbol)
+            if not item:
+                continue
+            row = cta.get(symbol) or {}
+            basis_rows = (item.get("fundamentals") or {}).get("basis") or []
+            latest_basis = basis_rows[-1] if basis_rows else {}
+            warehouse_rows = (item.get("fundamentals") or {}).get("warehouseReceipt") or []
+            latest_warehouse = warehouse_rows[-1] if warehouse_rows else {}
+            ret20 = row.get("return20d")
+            seat = (row.get("factors") or {}).get("seat")
+            basis_pct = latest_basis.get("basis_pct")
+            rows.append({
+                "symbol": symbol,
+                "variety": item.get("variety") or symbol,
+                "group": group,
+                "close": (item.get("quote") or {}).get("close"),
+                "ret10": row.get("ret10"),
+                "ret20": ret20,
+                "trend": (row.get("factors") or {}).get("trend"),
+                "seat": seat,
+                "basisPct": basis_pct,
+                "basisDate": latest_basis.get("sourceDate"),
+                "warehouse": latest_warehouse.get("warehouse_receipt"),
+                "warehouseChange": latest_warehouse.get("change"),
+                "cta": row.get("score"),
+                "signal": row.get("signal"),
+                "recovery": row.get("recovery"),
+                "flags": _metal_flags(ret20, seat, basis_pct),
+            })
+
+    ratios: dict[str, object] = {}
+    series = {symbol: _close_series(history, symbol) for symbol in ("AU", "AG", "CU")}
+    for key, label, numerator, denominator, scale in (
+        ("goldSilver", "金银比", "AU", "AG", 1000.0),
+        ("copperGold", "铜金比", "CU", "AU", 1.0),
+    ):
+        left, right = series[numerator], series[denominator]
+        size = min(len(left), len(right), RATIO_WINDOW + 1)
+        if size < 21:
+            continue
+        values = [left[-size + index] / (right[-size + index] / scale) for index in range(size)]
+        current = values[-1]
+        ratios[key] = {
+            "label": label,
+            "value": round(current, 1),
+            "change20": round(current - values[-21], 1),
+            "percentile": _percentile(values, current),
+            "low": round(min(values), 1),
+            "high": round(max(values), 1),
+            "window": size,
+        }
+
+    return {
+        "asOf": str(snapshot.get("date") or ""),
+        "core": [row for row in rows if row["symbol"] in METAL_CORE],
+        "cross": rows,
+        "ratios": ratios,
+        "note": "成本曲线位置（尾部产能盈利、成本陡峭度）需按产能分位数的现金成本数据，"
+                "本系统无授权来源，故不提供该维度；此处只用行情、席位、基差与仓单。",
+    }
+
+
 def finalize_cta_snapshot(snapshot: dict, history: list[dict], path: Path) -> None:
     date = snapshot['date']
     snapshot['cta'] = build_cta_rows(history, load_loss_rows(date), load_option_rows(date))
     snapshot['bigMoneyTrend'] = build_big_money_trend(history)
+    snapshot['metals'] = build_metals(snapshot, history)
     apply_focus_scores(snapshot, load_observations())
     # Do not touch the valid snapshot until all score and baseline checks have passed.
     temporary = path.with_suffix('.json.tmp')

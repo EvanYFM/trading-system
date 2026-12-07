@@ -65,6 +65,7 @@ seat_flow:
 symbols:
   # 板块归属修正（symbol → 板块）
   sector_overrides:
+    AO: 有色金属   # 氧化铝属铝产业链，上游曾误标「家人品种」
     LU: 油化工
     PR: 油化工
     NR: 农副软商
