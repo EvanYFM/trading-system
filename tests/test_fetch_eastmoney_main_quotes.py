@@ -10,6 +10,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import fetch_eastmoney_main_quotes as quotes
 
 
+import os
+from contextlib import contextmanager
+
+
+@contextmanager
+def env_vars(**values):
+    """只改这几个键，退出时按原值恢复（不触碰其余环境变量）。
+
+    不用 patch.dict(os.environ, ...)：它会快照整份环境，在 Windows 上
+    遇到超过 32767 字符的变量（如宿主注入的 MCP 配置）会在恢复时报错。
+    """
+    saved = {key: os.environ.get(key) for key in values}
+    os.environ.update({key: str(value) for key, value in values.items()})
+    try:
+        yield
+    finally:
+        for key, original in saved.items():
+            if original is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = original
+
+
 class EastmoneyQuoteFetchTests(unittest.TestCase):
     def test_get_json_retries_transient_disconnect(self):
         response = unittest.mock.MagicMock()
@@ -73,7 +96,7 @@ class EastmoneyQuoteFetchTests(unittest.TestCase):
         position = {"symbol": "JM", "contract": "jm2701", "broker": "国泰君安"}
         with tempfile.TemporaryDirectory() as directory:
             with (
-                patch.dict(quotes.os.environ, {"REPORT_DATE": "20260821"}),
+                env_vars(REPORT_DATE="20260821"),
                 patch.object(quotes, "ROOT", Path(directory)),
                 patch.object(quotes, "fetch_main_contracts", return_value=[{"symbol": "JM", "variety": "焦煤", "contract": "jm2701", "market": 114}]),
                 patch.object(quotes, "get_text", return_value=page),

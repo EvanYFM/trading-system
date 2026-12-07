@@ -633,7 +633,7 @@ function fundamentalEvidence(item) {
     ${actualOrPending("cost", "成本", "主流企业现金成本尚未定位稳定口径。")}
     ${actualOrPending("inventory", "库存", "社会库存与产业库存尚未定位稳定口径。")}
     ${facts.some((fact) => fact.dimension === "international") ? actualOrPending("international", "内外盘价差", "") : ""}
-    <article class="fundamental-fact chart-fact"><small>仓单</small><strong>${latestWarehouse ? technicalValue(latestWarehouse.warehouse_receipt, 0) : "暂无"}</strong><p>${latestWarehouse ? `${escapeHtml(latestWarehouse.sourceDate)} · 当日变化 ${formatSigned(latestWarehouse.change, 0)}` : "东方财富库存数据未覆盖该品种"}</p>${factLineChart(warehouse, "warehouse_receipt", `${item.variety}仓单`)}</article>
+    <article class="fundamental-fact chart-fact"><small>仓单</small><strong>${latestWarehouse && latestWarehouse.warehouse_receipt != null ? technicalValue(latestWarehouse.warehouse_receipt, 0) : "暂无"}</strong><p>${!latestWarehouse ? "东方财富库存数据未覆盖该品种" : latestWarehouse.warehouse_receipt == null ? `${escapeHtml(latestWarehouse.sourceDate)} · 源端未披露绝对量${latestWarehouse.sourceChange != null ? `（源报变化 ${formatSigned(latestWarehouse.sourceChange, 0)}，基准不可核）` : ""}` : `${escapeHtml(latestWarehouse.sourceDate)} · 当日变化 ${formatSigned(latestWarehouse.change, 0)}`}</p>${factLineChart(warehouse, "warehouse_receipt", `${item.variety}仓单`)}</article>
     <article class="fundamental-fact chart-fact"><small>期现基差</small><strong class="${latestBasis ? signClass(latestBasis.basis) : ""}">${latestBasis ? technicalValue(latestBasis.basis, 2) : "暂无"}</strong><p>${latestBasis ? `${escapeHtml(latestBasis.sourceDate)} · 现货价减主力期货价` : "公开期现表未覆盖该品种"}</p>${factLineChart(basis, "basis", `${item.variety}期现基差`)}</article>
   </div>`;
 }
@@ -718,7 +718,7 @@ function renderDetailWorkspace() {
   const latestBasis = item.fundamentals?.basis?.at(-1);
   const latestWarehouse = item.fundamentals?.warehouseReceipt?.at(-1);
   const fundamentalRead = latestBasis || latestWarehouse
-    ? `基差 ${latestBasis ? technicalValue(latestBasis.basis, 2) : "暂无"}；仓单 ${latestWarehouse ? technicalValue(latestWarehouse.warehouse_receipt, 0) : "暂无"}。`
+    ? `基差 ${latestBasis ? technicalValue(latestBasis.basis, 2) : "暂无"}；仓单 ${latestWarehouse && latestWarehouse.warehouse_receipt != null ? technicalValue(latestWarehouse.warehouse_receipt, 0) : latestWarehouse ? "源端缺披露" : "暂无"}。`
     : "基差与仓单尚无可用公开数据。";
   const openInterestChange = marketFlow?.openInterestChange;
   const openInterestLabel = openInterestChange == null ? "日增减仓" : openInterestChange >= 0 ? "日增仓" : "日减仓";
@@ -779,7 +779,7 @@ function renderStatus() {
   const fetchStatus = Object.entries(summary.fetchStatus).map(([key, value]) => `<div class="status-line"><span>${escapeHtml(key)}</span><strong>${value} 个席位</strong></div>`).join("");
   $("#statusPanel").innerHTML = `<section class="status-block"><h3>席位披露</h3><div class="status-list"><div class="status-line"><span>报告日期</span><strong>${formatDate(snapshot.date)}</strong></div><div class="status-line"><span>网页披露日</span><strong>${escapeHtml(snapshot.disclosureDates.join(" / ") || "未披露")}</strong></div>${fetchStatus}</div></section>
     <section class="status-block"><h3>保证金口径</h3><div class="status-list"><div class="status-line"><span>覆盖率</span><strong>${(summary.marginCoverage * 100).toFixed(1)}%</strong></div><div class="status-line"><span>来源更新</span><strong>${escapeHtml(summary.marginSourceUpdate || "未披露")}</strong></div><div class="status-line"><span>缓存状态</span><strong>${escapeHtml(summary.marginCacheNote || "未知")}</strong></div></div></section>
-    <section class="status-block"><h3>行情与基本面</h3><div class="status-list"><div class="status-line"><span>当日收盘行情</span><strong>${summary.quoteFreshCount || 0} / ${summary.instrumentCount}</strong></div><div class="status-line"><span>期现基差覆盖</span><strong>${summary.basisCoveredCount || 0} 个</strong></div><div class="status-line"><span>仓单覆盖</span><strong>${summary.warehouseCoveredCount || 0} 个</strong></div></div></section>`;
+    <section class="status-block"><h3>行情与基本面</h3><div class="status-list"><div class="status-line"><span>当日收盘行情</span><strong>${summary.quoteFreshCount || 0} / ${summary.instrumentCount}</strong></div><div class="status-line"><span>期现基差覆盖</span><strong>${summary.basisCoveredCount || 0} 个</strong></div><div class="status-line"><span>仓单覆盖</span><strong>${summary.warehouseCoveredCount || 0} 个${summary.warehouseLatestCount != null ? `（最新值可用 ${summary.warehouseLatestCount}）` : ""}</strong></div></div></section>`;
 }
 
 function orderDecisionSignals(items) {
