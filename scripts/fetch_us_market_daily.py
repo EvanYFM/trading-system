@@ -75,6 +75,7 @@ CROSS = [
     ("^VIX", "VIX", "恐慌指数VIX"),
     ("DX-Y.NYB", "DXY", "美元指数"),
     ("GC=F", "GOLD", "COMEX黄金"),
+    ("HG=F", "COPPER", "COMEX铜"),
     ("CL=F", "WTI", "WTI原油"),
 ]
 # 流动性/风险偏好模块所需 ETF 与指数
