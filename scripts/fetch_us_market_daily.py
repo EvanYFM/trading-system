@@ -85,6 +85,22 @@ def drop_future_bars(series: dict[str, list[tuple[str, float]]],
     return out, sorted(leaked)
 
 
+def events_drop_note(cur_count: int, prev_count: int | None) -> str | None:
+    """事件日历断崖的降级提示：本期条数不足上一份的一半时返回说明，否则 None。
+
+    起因（2026-12-08）：源站日历整段不可用时，`events.items` 会莫名从 40 条掉到 4 条，
+    快照本身不报错、前端照常渲染，只能靠人工发现。基线门槛设 10 条，避免把本来就稀薄的
+    交易日（节前、窗口刚滚动）误判为降级。
+    """
+    if prev_count is None or prev_count < 10:
+        return None
+    if cur_count * 2 < prev_count:
+        return (f"事件日历降级：本期 {cur_count} 条，上一份 {prev_count} 条（不足一半）——"
+                "多为源站（Nasdaq 经济/财报日历）整段不可用或窗口异常；"
+                "本期事件密度不可按往期解读，催化类判断须以快照外来源另行核对")
+    return None
+
+
 def force_block_reason(date_key: str, existing_dates: list[str],
                        as_of: str | None, trade_date: str) -> str | None:
     """--force 硬校验：返回拒绝原因，允许重建时返回 None。
@@ -2629,6 +2645,21 @@ def main() -> int:
         events = [e for e in events if e["date"] <= horizon]
     events.sort(key=lambda e: (e["date"], {"fomc": 0, "auction": 1, "macro": 2, "earnings": 3}.get(e["type"], 9)))
     events = events[:60]
+
+    # 事件日历断崖降级（2026-12-08）：与上一份快照比对条数，异常时写 warn + notes，不阻塞发布。
+    prev_count = None
+    try:
+        cands = [p for p in snap_dir.glob("*.json") if p.is_file() and p.stem.isdigit() and p.stem < date_key]
+        if cands:
+            prev_path = max(cands, key=lambda p: p.stem)
+            prev_data = json.loads(prev_path.read_text(encoding="utf-8"))
+            prev_count = len((prev_data.get("events") or {}).get("items") or [])
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"事件日历基数：读取上一份快照失败（{e}），本期不做断崖比对")
+    drop_note = events_drop_note(len(events), prev_count)
+    if drop_note:
+        print(f"  [warn] {drop_note}", flush=True)
+        notes.append(drop_note)
 
     print("[6/6] 组装快照…", flush=True)
     snapshot = {

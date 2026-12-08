@@ -79,5 +79,29 @@ class ForceGuardTests(unittest.TestCase):
         self.assertIsNone(us.force_block_reason("20261103", [], "2026-11-03", "2026-11-03"))
 
 
+class EventsDropTests(unittest.TestCase):
+    """事件日历断崖降级（软告警）：只写 notes，不阻塞发布。"""
+
+    def test_warns_on_halving(self):
+        note = us.events_drop_note(4, 40)
+        self.assertIsNotNone(note)
+        self.assertIn("40 条", note)
+        self.assertIn("不足一半", note)
+
+    def test_no_warn_at_exact_half(self):
+        # 20 对 40 恰好一半，属正常波动（窗口滚动/节前），不告警
+        self.assertIsNone(us.events_drop_note(20, 40))
+
+    def test_no_warn_for_small_baseline(self):
+        # 基线本身只有 6 条（节前稀薄），掉到 2 条不判降级
+        self.assertIsNone(us.events_drop_note(2, 6))
+
+    def test_no_warn_without_baseline(self):
+        self.assertIsNone(us.events_drop_note(4, None))
+
+    def test_no_warn_when_events_grow(self):
+        self.assertIsNone(us.events_drop_note(42, 29))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -804,6 +804,10 @@ python scripts/apply_us_market_calls.py --file tmp/calls_20261124.json --date 20
          显式 `--date` 时在**联网前**预检，避免白等一遍全量下载。
       ② `drop_future_bars()`：任何标的最末日线 > 美东交易日 → 按交易日截断后再计算，`notes` 留「前视防护」痕。
       ③ 覆盖同日既有快照时打 warn + `notes` 记「人工研判会被规则版覆盖，须重 apply」。
+      ④ `events_drop_note()`：本期 `events.items` 不足上一份的一半（且上一份 ≥10 条）时，
+         打 `[warn]` 并写 `notes`「事件日历降级」。**软告警、不阻塞发布**——事件少不等于数据错，
+         但本期事件密度不能按往期解读；基线 <10 条（节前/窗口刚滚动）不判降级。
+         实测：20261207 34 条 vs 20261204 40 条不误报，合成 4 vs 40 正确触发。
     - 修复路径（已验证）：`first/20261204.json` 覆盖主文件 → `apply_us_market_calls.py --date 20261204`
       → 重建 `signal-log.json`；线上 `content_equal True`、`cls_by_tag` 复原、`generated_at` 回到首发时刻。
       代价：12-04 的 `cross` 回到 4 项（无 COPPER）；历史日不追补外盘字段。
