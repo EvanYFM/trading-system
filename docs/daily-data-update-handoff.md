@@ -6,7 +6,7 @@
 3. 保持公开仓最新检出位于源码仓同级 `../futures-workstation-deploy2`（目录名以实际检出为准，勿写死为 `../futures-workstation`——该名从未存在，照抄会 `FileNotFoundError`）；构建会从其 `data/snapshots` 补回缺失历史文件。设REPORT_DATE，运行build_research_dashboard.py，只生成目标日。已有目标快照默认拒绝覆盖，确需修订时先比较差异再显式设置REBUILD_SNAPSHOT=1。
 4. 编译Python，运行全部unittest及 `node --test tests/journal-sync.test.js`，检查app.js语法。运行 `python scripts/check_public_artifacts.py output/research_dashboard --previous-meta ../futures-workstation-deploy2/data/dashboard-meta.json`。
 5. 只发布静态前端、公开数据与快照、manifest及必要检查脚本。禁止复制imported、个人journal、Token/Cookie、账号状态或本机配置。公开前核实源码仓和个人数据仓是否真正private。
-6. 提交源码；将验证通过的静态产物同步公开仓，保留历史快照与已有CI，推送后核验Pages最新日期、当日品种数/CTA数、席位证据及历史切换。不能以CI绿色替代线上核验。**品种数随宇宙调整变化（如 2026-09-22 取消股指、SC/EC quote-only），不要写死为固定值**——以当日 `dashboard-meta.json` 与快照 `instruments` 长度为准。
+6. 提交源码；将验证通过的静态产物同步公开仓，保留历史快照与已有CI，推送后核验Pages最新日期、当日品种数/CTA数、席位证据及历史切换。不能以CI绿色替代线上核验。**品种数随宇宙调整变化（如 2026-09-22 取消股指、SC/EC quote-only），不要写死为固定值**——以当日 `dashboard-meta.json` 与快照 `instruments` 长度为准。**同步清单固定四件**：`data/dashboard-meta.json`、`data/snapshots/YYYYMMDD.json`、`data/backtest.json`、`run-manifest.json`。其中 `backtest.json` 自 2026-12-08 用户确认纳入（此前长期漏发，线上信号业绩停在 2026-11-19）；发布前须确认其 `windows.full.span.to` 为**最新快照日的上一交易日**——`make` 链里 backtest 排在 dashboard 之前、只读已落盘快照，滞后一期是设计行为；若滞后超过一期说明未随本次构建刷新，先 `make backtest` 重跑再发。
 
 期货既有57份快照已重新统一索引；已修正meta和manifest，移除整包及旧lite包；备用读取也改为manifest+单日快照。v2的49个Python测试已通过，不再保留已知失败断言。
 
