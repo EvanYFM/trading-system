@@ -19,6 +19,16 @@ def validate(root, previous=None):
     assert meta['latestDate']==manifest['latestDate']==max(dates)
     assert manifest['snapshotDates']==meta['dates'] and manifest['snapshotCount']==len(dates)
     for d in dates:assert read('data/snapshots/'+d+'.json')['date']==d, 'snapshot date mismatch: '+d
+    # 信号业绩必须随每次发布刷新。backtest 在 make 链中排在 dashboard 之前、只读已落盘快照，
+    # 因此 span.to 恒为上一交易日（滞后 1 期属设计行为）；滞后 >1 期说明未随本次构建重跑。
+    assert (root/'data/backtest.json').exists(), 'backtest.json missing from public artifacts'
+    span=((read('data/backtest.json').get('windows') or {}).get('full') or {}).get('span') or {}
+    to=span.get('to')
+    assert to, 'backtest.json missing windows.full.span.to'
+    assert to in dates, f'backtest.json span.to {to} is not a retained snapshot date'
+    lag=dates.index(to)
+    assert lag>=len(dates)-2, (f'backtest.json stale: span.to {to} trails {max(dates)} by '
+        f'{len(dates)-1-lag} trading days; run `make backtest REPORT_DATE={max(dates)}` before publishing')
     if previous:assert set(previous['dates'])<=set(dates), 'existing history would be removed'
     print('Public artifacts verified:',len(dates),'dates, latest',max(dates))
 
