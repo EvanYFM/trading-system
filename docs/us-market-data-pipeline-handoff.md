@@ -279,6 +279,9 @@ SPX vs 恒生 +0.06 / −0.04。结论：**中国流动性对美股日频传导�
 - 用途：研判正文引用的是首次发布时的数字，重建会改变它们（11-18 的 WTI 由 −4.79% 修订为 −4.26%）。
   复盘/回测一律用 `first/` 版本，页面展示用主文件版本，两者差异在 `revisions` 里可查。
 - `--force` 重建会覆盖 `calls`（写入 rules 兜底版）；重建后必须重新 apply 人工研判。
+- **2026-12-08 起 `--force` 加硬校验**（坑位 30）：只能重建「其后没有更新快照」的最近交易日，
+  历史时点直接 FATAL；且实时路径新增「晚于美东交易日的日线一律截断」。修历史快照的路径固定为
+  `first/YYYYMMDD.json`（或 git 回滚）→ 重跑 `apply_us_market_calls.py`，不再用 `--force`。
 
 ### 4f.4 研判正文的数字复核
 `apply_us_market_calls.py` 在写入前把正文里的当日锚点（`put/call`、`SOFR`、`IORB`、`HY OAS`、`WTI`、
@@ -780,6 +783,32 @@ python scripts/apply_us_market_calls.py --file tmp/calls_20261124.json --date 20
     **规则**：转 over 需三取二 —— ① HY OAS 连续 2 个观测 ≤3.50%；② HY OAS 20 日变化 ≤0；
     ③ CCC−BB ≤1100bp。判「信用改善」的最低要求是 **OAS 与 HY 有效收益率同向下降**（信用债自身价格上涨），
     而非只看到利差走窄。
+
+30. **`--force` 重建把「未来」写进历史时点（2026-12-07 实际发生，2026-12-08 加硬校验）**：
+    - 事实：2026-12-07 16:42（北京）为给 `market.cross` 增加 COMEX 铜（源仓 `caa466c`）重建了 **20261204**。
+      当时 12-04 确为最近交易日（12-07 美股尚未收盘），所以「只重建最新交易日」这条直觉并不成立——
+      **真正的破口是实时路径 `AS_OF` 为空、`as_of_truncate` 原样放行**，于是个别标的最末日线已到 12-07
+      （`^VIX`、`CL=F` 等在下一时段开盘后即生成新 bar），末点被下游当作当期。
+    - 逐字段 diff（`first/20261204.json` vs 重建后主文件）实测被换掉：`vol` 的 `vix` 21.67→**22.21** 且
+      `vix_date` 变 **2026-12-07**、`vix3m` 22.54→20.31 且改由 FRED `VXVCLS`、`term` −0.87→**null**、
+      `put_call` 0.80→0.91；**`oil` 整段换成 12-07 盘中值**（WTI 83.07→84.53、`as_of` 12-07）并连带
+      `inflation.latest` 的 wti/gold；**`events.items` 40 条→4 条**；`market.cross` 4 项→5 项；breadth 500/502→502/502。
+      即该文件变成「12-04 的指数/广度/利率 + 12-07 盘中的商品与波动率」混合体——比 §4f.3 的
+      「覆盖 calls」严重一个量级，属前视污染。
+    - 连带影响（**此条曾被误判，记录下来避免再犯**）：`build_us_market_signal_log.py` 的记录级 `cls`
+      **只取结构卡**（`"cls": struct.get("cls")`），所以 20261204 的 `利率: reduce` 丢失**不影响**
+      `stats.by_cls.reduce`（T+1 n 前后都是 14）；受损的只有 `cls_by_tag` 这个「当时发布了什么」的指纹。
+      事故后曾汇报「reduce 组少 1 条样本」，是错的。
+    - 代码护栏（同日落地，`tests/test_us_market_force_guard.py` 9 例锁定）：
+      ① `force_block_reason()`：目标之后已存在更新快照 → FATAL；`--force` 与 `--date` 回放（含休市回退）互斥；
+         显式 `--date` 时在**联网前**预检，避免白等一遍全量下载。
+      ② `drop_future_bars()`：任何标的最末日线 > 美东交易日 → 按交易日截断后再计算，`notes` 留「前视防护」痕。
+      ③ 覆盖同日既有快照时打 warn + `notes` 记「人工研判会被规则版覆盖，须重 apply」。
+    - 修复路径（已验证）：`first/20261204.json` 覆盖主文件 → `apply_us_market_calls.py --date 20261204`
+      → 重建 `signal-log.json`；线上 `content_equal True`、`cls_by_tag` 复原、`generated_at` 回到首发时刻。
+      代价：12-04 的 `cross` 回到 4 项（无 COPPER）；历史日不追补外盘字段。
+    - 纪律：**判定「重建只动了 X」必须先做 `first/` 与主文件的逐字段 diff**，不能只信报错或他人描述；
+      商品/波动率/外盘标的的「提前一日 bar」是常态风险，任何按末点取当期的写法都要先截断。
 
 
 ## 5b. 无人值守方案与「API Key」边界（2026-10-25 核实）

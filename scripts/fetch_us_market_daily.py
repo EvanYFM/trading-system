@@ -8,11 +8,14 @@
 纪律：
   - 全部 HTTP 20s 超时 + 2 次重试（对齐主站 fetchWithRetry 规范）
   - 缺失数据一律 None（前端显示「—」），绝不虚构；notes 写明口径来源
-  - 当日快照已存在 → 幂等跳过（--force 强制重建）
+  - 当日快照已存在 → 幂等跳过（--force 强制重建，但只能重建最近交易日，见下）
+  - 前视防护：任何标的最末日线晚于美东交易日，一律按交易日截断后再计算（2026-12-08）
 依赖：仅标准库 + vendor/xlrd（ACM 期限溢价 .xls 解析）
 用法：python scripts/fetch_us_market_daily.py [--force] [--date YYYYMMDD] [--out-dir PATH]
      --date 为历史日回放：按指定美东交易日重建快照（非交易日自动回退到之前最近交易日）。
      回放与实时共用同一套计算，差别只在「所有取数序列按 as-of 截断」。
+     --force 硬校验：目标快照之后已存在更新的快照时直接 FATAL 退出，不得用实时数据重建历史时点；
+     与 --date 回放互斥。修历史快照的正确路径是 git 回滚该文件后重跑 apply_us_market_calls.py。
 """
 from __future__ import annotations
 
@@ -61,6 +64,42 @@ def as_of_anchor() -> datetime:
     if AS_OF:
         return datetime.strptime(AS_OF, "%Y-%m-%d").replace(tzinfo=CN_TZ)
     return datetime.now(CN_TZ)
+
+
+def drop_future_bars(series: dict[str, list[tuple[str, float]]],
+                     trade_date: str) -> tuple[dict[str, list[tuple[str, float]]], list[tuple[str, str]]]:
+    """剔除晚于美东交易日的日线，返回 (新序列字典, [(标的, 被剔除日期)])。
+
+    起因（2026-12-08）：实时路径 AS_OF 为空、as_of_truncate 原样放行，而个别标的
+    （商品/波动率/外盘）在下一时段开盘后即生成「更晚」的日线，末点会被下游当成当期。
+    20261204 快照实测出现过 VIX 记成 12-07、WTI 记成 12-07 的混日重建。
+    """
+    leaked: list[tuple[str, str]] = []
+    out: dict[str, list[tuple[str, float]]] = {}
+    for sym, s in series.items():
+        if s and s[-1][0] > trade_date:
+            leaked.append((sym, s[-1][0]))
+            out[sym] = [x for x in s if x[0] <= trade_date]
+        else:
+            out[sym] = s
+    return out, sorted(leaked)
+
+
+def force_block_reason(date_key: str, existing_dates: list[str],
+                       as_of: str | None, trade_date: str) -> str | None:
+    """--force 硬校验：返回拒绝原因，允许重建时返回 None。
+
+    规则（2026-12-08）：只允许重建「此后没有更新快照」的最近交易日；
+    历史时点一旦用实时数据重建，就会把未来读数写进历史（前视污染），
+    正确做法是 git 回滚该文件后重跑 apply_us_market_calls.py。
+    """
+    newer = sorted(d for d in existing_dates if d.isdigit() and d > date_key)
+    if newer:
+        return (f"--force 只能重建最近交易日；{date_key} 之后已存在 {len(newer)} 个更新快照"
+                f"（最新 {newer[-1]}），历史时点不得用实时数据重建")
+    if as_of and as_of != trade_date:
+        return f"--date {as_of} 属历史回放（非交易日，已回退到 {trade_date}），不能与 --force 同时使用"
+    return None
 
 
 # ---------------------------------------------------------------- 标的清单
@@ -2301,6 +2340,15 @@ def main() -> int:
             return 2
         AS_OF = req.strftime("%Y-%m-%d")
         print(f"  历史回放 as-of = {AS_OF}", flush=True)
+        # --force 预检（联网前，2026-12-08）：显式指定历史日时，其后一旦已有更新快照就立刻拒绝，
+        # 不让用户白等一遍全量下载。不指定 --date 时目标只能是「运行时的最近交易日」，此处不判。
+        if args.force:
+            reason = force_block_reason(args.date, [p.stem for p in snap_dir.glob("*.json") if p.is_file()],
+                                        None, "")
+            if reason:
+                print(f"FATAL: {reason}。", flush=True)
+                print("       修历史快照：git 回滚该快照文件 → 重跑 scripts/apply_us_market_calls.py。", flush=True)
+                return 2
 
     notes: list[str] = []
     print("[1/6] Yahoo 行情采集…", flush=True)
@@ -2331,9 +2379,37 @@ def main() -> int:
                      "研判为规则模板版，事后不补观点性判断（避免前视污染）")
 
     meta_path = out_dir / "dashboard-meta.json"
-    if (snap_dir / f"{date_key}.json").exists() and not args.force:
+    snap_path = snap_dir / f"{date_key}.json"
+
+    # --force 硬校验（2026-12-08 固化，起因见 docs/us-market-data-pipeline-handoff.md 坑位 30）：
+    # 实时运行时 AS_OF 为空、序列不做截断，用今天的读数去重建历史时点会把「未来」写进历史
+    # （20261204 已实际发生：VIX/WTI 被换成晚两日的读数、events 由 40 条掉到 4 条）。
+    if args.force:
+        reason = force_block_reason(date_key, [p.stem for p in snap_dir.glob("*.json") if p.is_file()],
+                                    AS_OF, trade_date)
+        if reason:
+            print(f"FATAL: {reason}。", flush=True)
+            print("       修历史快照：git 回滚该快照文件 → 重跑 scripts/apply_us_market_calls.py。", flush=True)
+            return 2
+
+    if snap_path.exists() and not args.force:
         print(f"快照 {date_key} 已存在，幂等退出（--force 可重建）。", flush=True)
         return 0
+
+    if args.force and snap_path.exists():
+        print(f"  [warn] --force 覆盖同日既有快照 {date_key}：其中的人工研判会被规则版覆盖，须事后重跑 apply_us_market_calls.py", flush=True)
+        notes.append("本期为 --force 重建，覆盖了同日既有快照；若原快照已有人工研判（calls.cards），"
+                     "重建后必须重新 apply，否则会回退成 rules-v1 兜底版并被信号存档记错")
+
+    # 前视污染防护（2026-12-08）：见 drop_future_bars 文档串
+    series, leaked = drop_future_bars(series, trade_date)
+    spx = series.get("^GSPC", spx)  # 截断后重新绑定，避免下游引用旧列表对象
+    if leaked:
+        detail = "、".join(f"{sym}@{d}" for sym, d in leaked[:6])
+        more = f" 等共 {len(leaked)} 个" if len(leaked) > 6 else ""
+        print(f"  [guard] 剔除晚于 {trade_date} 的日线：{detail}{more}", flush=True)
+        notes.append(f"前视防护：{len(leaked)} 个标的的最新日线晚于美东交易日 {trade_date}"
+                     f"（{detail}{more}），已按交易日截断后再计算，不把下一时段读数计入本期")
 
     spx20 = ret_n(spx, 20)
 
