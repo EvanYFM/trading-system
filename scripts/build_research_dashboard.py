@@ -1552,28 +1552,32 @@ def main() -> None:
     )
     validate_universe_not_shrunk(generated_snapshots[target_date], target_date)
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
-    # Preserve published evidence before producing a new date. No private data is copied.
-    deployed = resolve_deploy_snapshots()
-    if deployed is not None:
-        restored = 0
-        for old in deployed.glob("*.json"):
-            if re.fullmatch(r"\d{8}", old.stem) and not (SNAPSHOT_DIR / old.name).exists():
-                SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(old, SNAPSHOT_DIR / old.name)
-                restored += 1
-        if restored:
-            print(f"[info] 从 {deployed} 补回 {restored} 份历史快照")
-    else:
-        print("[warn] 未找到部署仓快照目录，历史窗口可能不完整（可设 PUBLIC_REPO_DIR 指定）")
     target_path = SNAPSHOT_DIR / f"{target_date}.json"
     if target_path.exists() and os.environ.get("REBUILD_SNAPSHOT") != "1":
         raise SystemExit("Snapshot already exists; inspect evidence changes before explicitly setting REBUILD_SNAPSHOT=1")
+    # 历史快照：本地优先，缺失的从部署仓**只读补读**，不复制落盘（2026-12-09）。
+    # 旧实现 shutil.copy2 把 113 份（71 MB）复制回本地，等于每次构建都重建一份
+    # 与部署仓完全重复的副本；改成只读穿透后本地只保留当期快照。
+    # 本地优先是刻意的：回填刚重算完、尚未发布的那一期不能被部署仓旧版覆盖。
     persisted_snapshots: dict[str, dict[str, object]] = {}
     for path in SNAPSHOT_DIR.glob("*.json"):
         if re.fullmatch(r"\d{8}", path.stem):
             payload = read_json(path)
             if payload:
                 persisted_snapshots[path.stem] = payload
+    deployed = resolve_deploy_snapshots()
+    if deployed is not None:
+        borrowed = 0
+        for old in deployed.glob("*.json"):
+            if re.fullmatch(r"\d{8}", old.stem) and old.stem not in persisted_snapshots:
+                payload = read_json(old)
+                if payload:
+                    persisted_snapshots[old.stem] = payload
+                    borrowed += 1
+        if borrowed:
+            print(f"[info] 从 {deployed} 只读取用 {borrowed} 份历史快照（不落盘）")
+    else:
+        print("[warn] 未找到部署仓快照目录，历史窗口可能不完整（可设 PUBLIC_REPO_DIR 指定）")
     persisted_snapshots.update(generated_snapshots)
     snapshots = {
         date: persisted_snapshots[date]

@@ -26,7 +26,7 @@ DEPLOY_DIR ?= ../futures-workstation-deploy2
 SEAT_ROWS_SOURCE ?= fiona
 AKSEAT_OUT_DIR ?= tmp/ak
 
-.PHONY: help daily quotes seats technical context metals reports backtest dashboard test smoke artifacts \
+.PHONY: help daily quotes seats technical context metals reports backtest dashboard test smoke artifacts history-local \
         daily-merge akseats merge daily-wait
 
 help:
@@ -68,6 +68,10 @@ test:
 
 # 渲染冒烟：用 jsdom 真跑页面并遍历所有视图。
 # node --check 只查语法，抓不到作用域/名称错误（2026-11-06 ctaRow 事故）。
+# 只读穿透默认不落盘历史快照；本地预览历史前跑这个把全量取回来（用完可删）
+history-local:
+	$(PYTHON) scripts/materialize_history.py
+
 # 信号业绩：全样本 + 近期窗口，输出 output/research_dashboard/data/backtest.json
 # 页面读它而不是写死数字（2026-11-20 审计 P0-4）
 backtest:
@@ -78,7 +82,8 @@ smoke:
 
 artifacts:
 	$(PYTHON) scripts/check_public_artifacts.py output/research_dashboard \
-		--previous-meta $(DEPLOY_DIR)/data/dashboard-meta.json
+		--previous-meta $(DEPLOY_DIR)/data/dashboard-meta.json \
+		--fallback-root $(DEPLOY_DIR)
 
 # ── 交易所发布延迟：等席位（需先有当日行情 CSV 判定交易所归属）──
 SEAT_DEADLINE ?= 18:30
