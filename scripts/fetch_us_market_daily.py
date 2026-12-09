@@ -149,6 +149,7 @@ ETF_RATIOS = [
     ("SMH", "SPY", "smh_spy", "半导体 / 标普", "上行 = AI 硬件风险偏好抬升"),
     ("IWM", "SPY", "iwm_spy", "小盘 / 标普", "上行 = 小盘与利率敏感板块占优"),
     ("KRE", "XLF", "kre_xlf", "区域银行 / 大行", "下行 = 信用体系局部承压"),
+    ("LQD", "IEF", "lqd_ief", "投资级信用 / 7-10Y 国债", "下行 = IG 利差走扩（价格先于 OAS 反应）"),
     ("GDX", "GLD", "gdx_gld", "金矿股 / 金价", "下行 = 避险资产内部也在去风险"),
     ("MAGS", "SPY", "mags_spy", "Mag7 / 标普", "下行 = 权重抱团瓦解"),
     ("IBIT", "SPY", "ibit_spy", "比特币 ETF / 标普", "最高 β 的全球风险偏好"),
@@ -2076,6 +2077,22 @@ def compute_credit_equity_compare(hy: list[tuple[str, float]],
                  "不同窗口（如 HY 两日 +20bp 对 SPX 单日 −0.23%）不得直接相减或称为背离。"),
     }
 
+def ai_funding_stage(cp_bp: float | None, hy20_bp: float | None,
+                     ccc_bb_bp: float | None, crwv_d60: float | None) -> dict:
+    """资金链四阶段的二元判定（只标状态，不预测）。
+
+    ③ 常规渠道用尽 = 短端变贵（CP 利差 > +10bp）**且** 信用 20 日明显走阔（> +25bp）——
+    两者必须同向，单独一个只说明局部。
+    ④ 非标/尾部 = 高收益内部极端（CCC−BB > 1100bp）**或** 新云股权腰斩（CRWV 60 日 < −30%）——
+    任一成立即算，因为它们本来就局部。
+    缺值一律判 False（不猜）。
+    """
+    c = bool(cp_bp is not None and cp_bp > 10
+             and hy20_bp is not None and hy20_bp > 25)
+    d = bool((ccc_bb_bp is not None and ccc_bb_bp > 1100)
+             or (crwv_d60 is not None and crwv_d60 < -30))
+    return {"c": c, "d": d}
+
 def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
                     mkt: dict[str, list[tuple[str, float]]]) -> dict:
     """美元流动性与风险偏好：资金价格 / 数量 / 信用 / 波动 / 风格轮动。"""
@@ -2260,6 +2277,38 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
     # 信用分层利差：比例与差值都只在同日有值时计算
     credit_tiers = build_credit_tiers()
 
+    # AI 融资链（2026-12-09）：按《AI信贷：当六个钱包枯竭之后》的「资金链四阶段」标注状态。
+    # 只做二元判定、写死判据，不预测；四个读数并列，方向由人判断。
+    # CP 利差 = 3M AA 金融 CP − 3M 国库券，测短端批发融资（云厂商/基建大量依赖）；
+    # BKLN = 杠杆贷款 ETF，是私募信贷唯一的公开代理；CRWV = 新云尾部标的。
+    # **CRWV 是股权不是信用**，只作尾部温度计，不能当违约概率用。
+    cp_f, cp_t = fred_series("DCPF3M", 300), fred_series("DTB3", 300)
+    cp_sp = spread_bp(cp_f, cp_t)
+    bkln = yahoo_daily("BKLN", "2y")
+    crwv = yahoo_daily("CRWV", "2y")
+    ai_funding = None
+    if cp_sp and len(bkln) >= 60 and len(crwv) >= 60:
+        cp_now = cp_sp[-1][1]
+        cp_d20 = round(cp_now - cp_sp[-21][1], 1) if len(cp_sp) > 21 else None
+        ma200 = sum(v for _, v in bkln[-200:]) / min(len(bkln), 200)
+        hy20 = chg_v(hy, 20)
+        hy20_bp = round(hy20 * 100, 1) if hy20 is not None else None
+        ccc_bb = (credit_tiers or {}).get("ccc_bb_bp")
+        crwv60 = ret_n(crwv, 60)
+        # ③ 常规渠道用尽：短端变贵 + 信用 20 日明显走阔（两者同向才算）
+        stage = ai_funding_stage(cp_now, hy20_bp, ccc_bb, crwv60)
+        ai_funding = {
+            "cp_spread_bp": cp_now, "cp_spread_d20": cp_d20,
+            "bkln_vs_ma200": round((bkln[-1][1] / ma200 - 1) * 100, 2),
+            "crwv_d20": ret_n(crwv, 20), "crwv_d60": crwv60,
+            "ccc_bb_bp": ccc_bb, "hy_oas_d20_bp": hy20_bp,
+            "stage": stage,
+            "rule": ("③ 常规渠道用尽 = CP利差 > +10bp 且 HY OAS 20日 > +25bp；"
+                     "④ 非标/尾部 = CCC−BB > 1100bp 或 CRWV 60日 < −30%"),
+            "note": "CRWV 为股权、非信用，仅作尾部温度计；CP 序列为 FRED 近 1.5 年滚动窗口。",
+            "date": cp_sp[-1][0],
+        }
+
     return {
         "as_of": {"fred": max((x[-1][0] for x in (sofr, rrp, tga, walcl) if x), default=None),
                   "vix3m": vix3m[-1][0] if vix3m else None},
@@ -2269,6 +2318,7 @@ def fetch_liquidity(sector_series: dict[str, list[tuple[str, float]]],
                    "hy_oas_chg20": None if chg_v(hy, 20) is None else round(chg_v(hy, 20) * 100, 1),
                    "tiers": credit_tiers,
                    "date": hy[-1][0] if hy else None},
+        "ai_funding": ai_funding,
         "credit_equity_compare": compute_credit_equity_compare(hy, mkt.get("^GSPC") or []),
         "vol": {"move": (mkt.get("^MOVE") or [(None, None)])[-1][1],
                 "vix": vix_val, "vix_date": vix_date,
