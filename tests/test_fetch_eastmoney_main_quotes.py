@@ -7,30 +7,14 @@ from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from envutil import env_vars  # noqa: E402
 import fetch_eastmoney_main_quotes as quotes
 
 
 import os
 from contextlib import contextmanager
 
-
-@contextmanager
-def env_vars(**values):
-    """只改这几个键，退出时按原值恢复（不触碰其余环境变量）。
-
-    不用 patch.dict(os.environ, ...)：它会快照整份环境，在 Windows 上
-    遇到超过 32767 字符的变量（如宿主注入的 MCP 配置）会在恢复时报错。
-    """
-    saved = {key: os.environ.get(key) for key in values}
-    os.environ.update({key: str(value) for key, value in values.items()})
-    try:
-        yield
-    finally:
-        for key, original in saved.items():
-            if original is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = original
 
 
 class EastmoneyQuoteFetchTests(unittest.TestCase):

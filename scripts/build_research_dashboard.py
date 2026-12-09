@@ -821,9 +821,74 @@ def build_seat_flow(report_date: str) -> dict[str, object] | None:
     }
 
 
+SEAT_CORE_FILES = (
+    ("institutional", "institutional_resonance.csv"),
+    ("amount", "institutional_amount_resonance.csv"),
+)
+
+
+def resolve_deploy_snapshots(root: Path | None = None) -> Path | None:
+    """定位部署仓的 data/snapshots，用于补回本地缺失的历史快照。
+
+    2026-12-09 补洞：旧默认写死 ../futures-workstation，而本机实际目录叫
+    futures-workstation-deploy2，导致「自动补回」从未生效。删掉本地快照后，
+    历史窗口（ret20 / 金银比 / 趋势资金）会静默变空。
+    现在按以下顺序找，取快照最多的那个：
+      1. PUBLIC_REPO_DIR 环境变量（显式指定优先）
+      2. 仓库同级目录下所有 futures-workstation* / futures-workstation 命名的仓
+    """
+    repo_root = root or ROOT
+    candidates: list[Path] = []
+    explicit = os.environ.get("PUBLIC_REPO_DIR", "").strip()
+    if explicit:
+        candidates.append(Path(explicit))
+    parent = repo_root.parent
+    if parent.is_dir():
+        candidates.extend(sorted(parent.glob("futures-workstation*")))
+    best: tuple[Path, int] | None = None
+    for candidate in candidates:
+        target = candidate / "data" / "snapshots"
+        if not target.is_dir():
+            continue
+        count = sum(1 for path in target.glob("*.json") if re.fullmatch(r"\d{8}", path.stem))
+        if count and (best is None or count > best[1]):
+            best = (target, count)
+    return best[0] if best else None
+
+
+def require_seat_inputs(
+    report_date: str,
+    institutional_dir: Path | None = None,
+    amount_dir: Path | None = None,
+) -> None:
+    """席位报告目录存在但核心 CSV 缺失时直接失败，而不是静默读空。
+
+    背景（2026-12-09）：这些目录同时承担两个隐式职责——
+    discover_dates 用**目录名**做日期索引，build_snapshot 用**目录内容**做回填输入。
+    清理 output/ 时若只清内容不清目录，索引仍在、read_csv 却读到空表，
+    会生成一份看起来正常、实则零席位的快照。宁可在入口处报错。
+    """
+    institutional = institutional_dir or (OUTPUT_ROOT / f"institutional_seat_report_{report_date}" / "data")
+    amount = amount_dir or (OUTPUT_ROOT / f"margin_weighted_seat_report_{report_date}" / "data")
+    missing: list[Path] = []
+    for label, name in SEAT_CORE_FILES:
+        directory = institutional if label == "institutional" else amount
+        path = directory / name
+        if not path.exists() or path.stat().st_size == 0:
+            missing.append(path)
+    if missing:
+        detail = "\n".join(f"  - {path}" for path in missing)
+        raise SystemExit(
+            f"[FATAL] {report_date} 的席位输入缺失或为空，拒绝生成空席位快照：\n{detail}\n"
+            f"修复：make seats REPORT_DATE={report_date}（会从 data/*main_position_rows_*.csv 重建报告）\n"
+            f"确认该日不应再纳入构建：把对应 *_seat_report_{report_date} 目录移走，使其不再被 discover_dates 发现。"
+        )
+
+
 def build_snapshot(report_date: str) -> dict[str, object]:
     institutional_dir = OUTPUT_ROOT / f"institutional_seat_report_{report_date}" / "data"
     amount_dir = OUTPUT_ROOT / f"margin_weighted_seat_report_{report_date}" / "data"
+    require_seat_inputs(report_date, institutional_dir, amount_dir)
     hands_rows = read_csv(institutional_dir / "institutional_resonance.csv")
     amount_rows = read_csv(amount_dir / "institutional_amount_resonance.csv")
     hands_by_symbol = row_index(hands_rows)
@@ -1488,11 +1553,18 @@ def main() -> None:
     validate_universe_not_shrunk(generated_snapshots[target_date], target_date)
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     # Preserve published evidence before producing a new date. No private data is copied.
-    deployed = Path(os.environ.get("PUBLIC_REPO_DIR", str(ROOT.parent / "futures-workstation"))) / "data" / "snapshots"
-    if deployed.is_dir():
+    deployed = resolve_deploy_snapshots()
+    if deployed is not None:
+        restored = 0
         for old in deployed.glob("*.json"):
             if re.fullmatch(r"\d{8}", old.stem) and not (SNAPSHOT_DIR / old.name).exists():
+                SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(old, SNAPSHOT_DIR / old.name)
+                restored += 1
+        if restored:
+            print(f"[info] 从 {deployed} 补回 {restored} 份历史快照")
+    else:
+        print("[warn] 未找到部署仓快照目录，历史窗口可能不完整（可设 PUBLIC_REPO_DIR 指定）")
     target_path = SNAPSHOT_DIR / f"{target_date}.json"
     if target_path.exists() and os.environ.get("REBUILD_SNAPSHOT") != "1":
         raise SystemExit("Snapshot already exists; inspect evidence changes before explicitly setting REBUILD_SNAPSHOT=1")
