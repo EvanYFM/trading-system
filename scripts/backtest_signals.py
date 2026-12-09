@@ -30,9 +30,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from build_research_dashboard import resolve_deploy_snapshots  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIR = ROOT / "output" / "research_dashboard" / "data" / "snapshots"
@@ -44,16 +49,43 @@ TO_DATE = os.environ.get("TO_DATE", "").strip()
 
 
 def load_snapshots() -> list[dict]:
-    rows = []
-    for path in sorted(SNAPSHOT_DIR.glob("*.json")):
-        if FROM_DATE and path.stem < FROM_DATE:
-            continue
-        if TO_DATE and path.stem > TO_DATE:
+    """本地优先，缺失的从部署仓只读补读（2026-12-09 补洞）。
+
+    背景：同日 3f521e7 把 dashboard 的历史快照改成只读穿透后，本地
+    output/.../snapshots 长期只保留当期一份。本脚本原先只扫本地目录，
+    `make backtest` 直接报「快照不足：1 份」，整条日更链在 backtest 处中断。
+    这里复用 build_research_dashboard.resolve_deploy_snapshots()，与 dashboard
+    同一套定位逻辑（PUBLIC_REPO_DIR 优先，其次同级 futures-workstation*），
+    避免两处各写一份路径规则。
+    """
+    payloads: dict[str, dict] = {}
+    for path in SNAPSHOT_DIR.glob("*.json"):
+        if not re.fullmatch(r"\d{8}", path.stem):
             continue
         try:
-            rows.append(json.loads(path.read_text(encoding="utf-8")))
+            payloads[path.stem] = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
+    deployed = resolve_deploy_snapshots()
+    if deployed is not None:
+        borrowed = 0
+        for old in deployed.glob("*.json"):
+            if not re.fullmatch(r"\d{8}", old.stem) or old.stem in payloads:
+                continue
+            try:
+                payloads[old.stem] = json.loads(old.read_text(encoding="utf-8"))
+                borrowed += 1
+            except (OSError, json.JSONDecodeError):
+                continue
+        if borrowed:
+            print(f"[info] 从 {deployed} 只读取用 {borrowed} 份历史快照（不落盘）")
+    rows = []
+    for date in sorted(payloads):
+        if FROM_DATE and date < FROM_DATE:
+            continue
+        if TO_DATE and date > TO_DATE:
+            continue
+        rows.append(payloads[date])
     return rows
 
 
