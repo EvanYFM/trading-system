@@ -1,10 +1,11 @@
 {
   "schemaVersion": 1,
-  "runId": "20261208-20261209T114701+0800",
-  "generatedAt": "2026-12-09T11:47:01+08:00",
-  "latestDate": "20261208",
-  "snapshotCount": 113,
+  "runId": "20261209-20261209T193450+0800",
+  "generatedAt": "2026-12-09T19:34:50+08:00",
+  "latestDate": "20261209",
+  "snapshotCount": 114,
   "snapshotDates": [
+    "20261209",
     "20261208",
     "20261207",
     "20261204",
@@ -120,10 +121,10 @@
     "20260625"
   ],
   "sourceFiles": {
-    "quoteSourceFile": "fiona_main_quotes_20261208.csv",
-    "thsSourceFile": "ths_main_quotes_20261208.csv",
-    "basisSourceFile": "futures_basis_history_20261208.csv",
-    "warehouseSourceFile": "eastmoney_warehouse_receipts_20261208.csv",
+    "quoteSourceFile": "fiona_main_quotes_20261209.csv",
+    "thsSourceFile": "ths_main_quotes_20261209.csv",
+    "basisSourceFile": "futures_basis_history_20261209.csv",
+    "warehouseSourceFile": "eastmoney_warehouse_receipts_20261209.csv",
     "mysteelFundamentalSourceFile": ""
   },
   "outputs": [
