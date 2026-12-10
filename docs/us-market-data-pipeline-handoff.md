@@ -131,6 +131,11 @@
     `adv_ratio` 缺失时退回纯价差规则（向后兼容历史回放）。触发原因：2026-11-09 SPX +2.35 / RSP +2.27
     （spread −0.10）被判「窄幅抱团上涨」，而其 desc「少数权重股拉动」与 84.3% 上涨面、11/11 板块相反。
     **RSP−SPY 只是相对结构，不等于市场广度**（见 `breadth_note`）。
+    **标签一律照录（2026-12-10 定，不改规则）**：`regime.label` 是机械仲裁结果，研判正文、前端与任何汇报
+    都不得改判、不得重算，也不得为贴合叙事替换标签。当模糊带内价差落在 ±0.2pp 而给出与形态不完全贴合的标签时
+    （实例 2026-12-09：SPX +0.01 / RSP +0.22 / spread +0.17 / adv_ratio 48.2% → `narrow-rally`，
+    而等权实际上涨、259 只下跌），处理方式固定为：标签照录，只在 `calls.cards[].b` 里注明「标签与形态的差异」
+    并按广度读数描述形态。改判属于代码变更（`classify_regime` + `tests/test_us_market_regime.py`），不是日更动作。
   - 观察池分组：breadth（RSP/IWM/SPY）· defensive（SCHD/VTV/XLU/XLV/XLP/IXJ）· real_assets（TIP/GSG/PICK）· ai_offense（SMH/SOXX/DRAM/MTUM/SPHB/XLK）
   - **离散度 z≥2 是跟踪池口径（约 55 只），不是全市场成分股**；用于相对比较，不可等同于「155 只标普成分股 >2σ」的官方统计
 - `rates.{curve,curve_1w,curve_1m,curve_1y,spreads{ s2s10,s3m10,inverted },hist_10y,hist_2y,real10,breakeven10,term_premium10,factor_hist{nominal,real,breakeven}}`
