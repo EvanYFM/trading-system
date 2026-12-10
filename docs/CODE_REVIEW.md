@@ -320,7 +320,7 @@ npx publish-rest                             ← 一条命令，把 ①~⑤ 全�
 
 ### futures-workstation-deploy / -deploy2
 
-- [ ] 本次改动是否**只进了一个仓**？两仓 `app.js` 已分叉，必须明确声明「deploy2 为现役 / deploy 为冻结」，或统一源头
+- [x] 两仓 `app.js` 分叉已闭合（2026-12-10）：以 `futures-workstation-deploy2` 为现役代码，前端 5 个文件 + `review-import.js` 已整份回流到 `web/research_dashboard`，两侧 md5 一致；构建脚本资产清单与版本戳正则同步加入 `review-import.js`。后续改动仍应先进源码仓再构建发布，避免再次分叉
 - [ ] `check_public_artifacts.py` 是否通过
 - [ ] 快照目录最新文件 == `meta.latestDate`（反向守门）
 

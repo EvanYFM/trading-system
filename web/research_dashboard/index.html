@@ -25,7 +25,29 @@
     - 设计 token 见 styles-v2.css 头部;旧版配色变量在此处做别名映射(--bull→--up 等)
     - 字体走系统栈(--serif/--sans 已含 PingFang/雅黑回退),不请求外网字体,国内首屏无阻塞
   -->
-  <link rel="stylesheet" href="./styles-v2.css?v=20261026-cta-split">
+  <!--
+    首屏数据预热(2026-10-23):head 解析到这里就把「索引 -> 最新快照」两跳发出去,与 CSS/JS 下载并行。
+    必须放在下面的 <link rel=stylesheet> 之前——内联脚本会被未完成的样式表阻塞执行,放后面等于没预热。
+    app.js 启动后直接复用 window.__bootData,省掉两整跳串行往返(国内到 github.io 单跳 0.5~2s)。
+    失败时返回 null,app.js 自动回退到原来的 fetchWithRetry 路径,不影响可用性。
+  -->
+  <script>
+    window.__bootData = (function () {
+      function getJson(url) {
+        return fetch(url, {cache: "no-cache"}).then(function (r) {
+          if (!r.ok) throw new Error(url + " " + r.status);
+          return r.json();
+        });
+      }
+      return getJson("./data/dashboard-meta.json")
+        .then(function (meta) {
+          return getJson("./data/snapshots/" + meta.latestDate + ".json")
+            .then(function (snapshot) { return {meta: meta, snapshot: snapshot}; });
+        })
+        .catch(function () { return null; });
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles-v2.css?v=20261207-metals">
 </head>
 <body>
   <div id="app" class="app-shell" data-ready="false">
@@ -49,6 +71,7 @@
         <button class="nav-item" data-view="history">历史回看</button>
         <button class="nav-item" data-view="ashare">A股仪表盘</button>
         <button class="nav-item" data-view="usmarket">美股美债</button>
+        <button class="nav-item" data-view="macro">观澜</button>
         <button class="taiji" id="themeBtn" type="button" aria-label="日夜切换">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle class="t-ring" cx="12" cy="12" r="9.5"/>
@@ -215,12 +238,38 @@
           <select id="decisionSectorFilter" aria-label="按板块筛选决策品种"><option value="all">全部板块</option></select>
           <select id="decisionSymbolFilter" aria-label="筛选决策品种"><option value="all">全部品种</option></select>
           <label class="search-field"><span class="sr-only">搜索决策品种</span><input id="decisionSearchInput" type="search" placeholder="搜索品种或代码"></label>
+          <button id="reviewImportBtn" class="history-export-btn" type="button" title="把 Markdown 复盘批量导入为复盘卡，并同步私有数据仓">📥 导入复盘 MD</button>
         </div>
+        <section id="reviewImportPanel" class="review-import" hidden>
+          <div class="review-import-head">
+            <h3>导入复盘 Markdown</h3>
+            <p>每段一条复盘，以「## 日期 · 合约代码」开头，字段写成「- 标签：值」。解析不出的字段留空，导入后可在卡片里用「品种匹配 / 日期匹配」补齐；同一张卡重复导入会覆盖。</p>
+          </div>
+          <div class="review-import-toolbar">
+            <label class="review-import-file">选择 .md 文件<input id="reviewImportFile" type="file" accept=".md,.markdown,.txt"></label>
+            <button id="reviewImportTemplate" class="history-export-btn" type="button" title="把标准结构写进下面的文本框">插入模板</button>
+            <button id="reviewImportPreview" class="history-export-btn" type="button" title="只解析不写入，先看清单">解析预览</button>
+            <button id="reviewImportCommit" class="history-export-btn" type="button" disabled title="写入本地并同步私有数据仓">确认导入</button>
+            <button id="reviewImportClose" class="history-export-btn" type="button">关闭</button>
+          </div>
+          <textarea id="reviewImportText" class="review-import-text" rows="10" spellcheck="false" placeholder="## 2026-12-09 · AU2602&#10;- 状态：已平仓&#10;- 方向：空&#10;- 盈亏：-3200"></textarea>
+          <div id="reviewImportResult" class="review-import-result" aria-live="polite"></div>
+        </section>
         <div id="decisionSignals" class="decision-signals"></div>
         <div class="decision-layout">
           <section class="decision-list-shell"><h3>进行中的复盘</h3><div id="decisionList"></div></section>
           <section id="decisionEditor" class="decision-editor"></section>
         </div>
+        <div class="section-heading top-heading">
+          <div><span class="section-index">十三·甲</span><h2>策略规则</h2></div>
+          <p>区间回归与向上突破是两个方向相反的策略,分开记账;规则是稳定文件,改一次写进修订记录;填复盘卡时自动带出当前版本要点</p>
+        </div>
+        <div id="strategyRulesList" class="strategy-rules-panel"></div>
+        <div class="section-heading top-heading">
+          <div><span class="section-index">十三·乙</span><h2>月度检视</h2></div>
+          <p>分策略胜率/平均盈亏/期望、计划内外期望差、止损后反向统计,加策略规则卡的月度 6 问</p>
+        </div>
+        <div id="monthlyReviewPanel" class="monthly-review-panel"></div>
         <div class="section-heading top-heading">
           <div><span class="section-index">十四</span><h2>品种历史操作回看</h2></div>
           <div class="history-heading-actions">
@@ -249,6 +298,7 @@
         <div id="statusPanel" class="status-panel"></div>
         <div id="ashareStatusPanel" class="status-panel" style="margin-top:12px"></div>
         <div id="usmarketStatusPanel" class="status-panel" style="margin-top:12px"></div>
+        <div id="macroStatusPanel" class="status-panel" style="margin-top:12px"></div>
       </section>
 
       <!-- A股每日仪表盘(独立子站iframe, 数据与期货完全解耦) -->
@@ -281,6 +331,22 @@
         </div>
       </section>
 
+      <!-- 观澜 · 宏观六变量研究(独立站iframe, 与期货/A股/美股美债数据管道完全解耦;
+           独立发布于 macro-workstation-site, 此处仅作统一入口嵌入) -->
+      <section id="view-macro" class="view" aria-labelledby="macro-title">
+        <div class="section-heading top-heading">
+          <div><span class="section-index">附</span><h2 id="macro-title">观澜 · 宏观六变量研究</h2></div>
+          <p>六变量状态矩阵 / 六维雷达 / 反证触发 / 事件日历 / 财政脉冲 / 判断检验 · 只看框架是否成立，不追单日涨跌</p>
+        </div>
+        <div class="ashare-wrap">
+          <div class="ashare-bar">
+            <span id="macroStatus" class="ashare-status">子站加载中…</span>
+            <a id="macroOpen" class="ashare-open" href="https://evanyfm.github.io/macro-workstation-site/" target="_blank" rel="noopener">新窗口打开 ↗</a>
+          </div>
+          <iframe id="macroFrame" class="ashare-frame" src="https://evanyfm.github.io/macro-workstation-site/" title="观澜 · 宏观六变量研究" loading="lazy"></iframe>
+        </div>
+      </section>
+
       <script>
         /* A股子站加载状态提示 */
         (function () {
@@ -305,7 +371,7 @@
         })();
         /* A股子站数据状态面板 */
         (function () {
-          fetch('./a-share/data/dashboard-meta.json', { cache: 'no-store' })
+          fetch('./a-share/data/dashboard-meta.json', { cache: 'no-cache' })
             .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
             .then(function (m) {
               var el = document.getElementById('ashareStatusPanel');
@@ -337,9 +403,44 @@
             status.textContent = '子站加载失败，请点右侧新窗口打开';
           });
         })();
+        /* 观澜（宏观六变量独立站）加载状态提示 */
+        (function () {
+          var frame = document.getElementById('macroFrame');
+          var status = document.getElementById('macroStatus');
+          if (!frame || !status) return;
+          frame.addEventListener('load', function () {
+            status.textContent = '子站已就绪 · 站内可切换六变量页签与复盘时间线';
+          });
+          frame.addEventListener('error', function () {
+            status.textContent = '子站加载失败，请点右侧新窗口打开';
+          });
+        })();
+        /* 观澜数据状态面板（跨域只读 latest.json，GitHub Pages 带 CORS *） */
+        (function () {
+          fetch('https://evanyfm.github.io/macro-workstation-site/data/latest.json', { cache: 'no-cache' })
+            .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then(function (s) {
+              var el = document.getElementById('macroStatusPanel');
+              if (!el) return;
+              var counts = (s && s.dataHealth && s.dataHealth.counts) || {};
+              var asOf = String((s && s.asOf) || '—').replace('T', ' ').replace('+08:00', '');
+              var trig = (s && s.triggeredAlerts) || [];
+              el.innerHTML = '<section class="status-block"><h3>观澜 · 宏观六变量研究</h3><div class="status-list">'
+                + '<div class="status-line"><span>最新快照（北京）</span><strong>' + asOf + '</strong></div>'
+                + '<div class="status-line"><span>数据健康</span><strong>可用 ' + (counts.fresh ?? '—') + ' · 过期 ' + (counts.stale ?? '—') + ' · 缺失 ' + (counts.missing ?? '—') + ' · 待核验 ' + (counts.manual ?? '—') + '</strong></div>'
+                + '<div class="status-line"><span>反证触发</span><strong>' + (trig.length ? trig.length + ' 条（详见子站主论断条）' : '无') + '</strong></div>'
+                + '<div class="status-line"><span>数据管道</span><strong>每日 18:00（北京时间）自动采集入库</strong></div>'
+                + '<div class="status-line"><span>子站视图</span><strong><a href="#" onclick="document.querySelector(\'button[data-view=macro]\').click();return false;">切到 观澜 →</a></strong></div>'
+                + '</div></section>';
+            })
+            .catch(function () {
+              var el = document.getElementById('macroStatusPanel');
+              if (el) el.innerHTML = '<section class="status-block"><h3>观澜 · 宏观六变量研究</h3><div class="status-list"><div class="status-line"><span>状态</span><strong>独立站数据加载失败</strong></div></div></section>';
+            });
+        })();
         /* 美股美债子站数据状态面板 */
         (function () {
-          fetch('./us-market/data/dashboard-meta.json', { cache: 'no-store' })
+          fetch('./us-market/data/dashboard-meta.json', { cache: 'no-cache' })
             .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
             .then(function (m) {
               var el = document.getElementById('usmarketStatusPanel');
@@ -444,10 +545,11 @@
       });
     })();
   </script>
-  <script src="./history-store.js?v=20261014-startup" defer></script>
-  <script src="./journal-sync.js?v=20261014-startup" defer></script>
-  <script src="./focus-technical-data.js?v=20261013-cta-focus2"></script>
-  <script src="./focus-technical.js?v=20261013-cta-focus2"></script>
-  <script src="./app.js?v=20261026-cta-split" defer></script>
+  <script src="./history-store.js?v=20261023-fastboot" defer></script>
+  <script src="./journal-sync.js?v=20261023-fastboot" defer></script>
+  <script src="./focus-technical-data.js?v=20261023-fastboot" defer></script>
+  <script src="./focus-technical.js?v=20261023-fastboot" defer></script>
+  <script src="./review-import.js?v=20261210-import" defer></script>
+  <script src="./app.js?v=20261207-metals" defer></script>
 </body>
 </html>

@@ -1599,7 +1599,7 @@ def main() -> None:
     TARGET_DIR.mkdir(parents=True, exist_ok=True)
     write_browser_data(SOURCE_DIR / "focus-technical-data.js", load_observations())
     # v2 前端资产（2026-09-11 前端统一：v1 styles.css 已退役，见 docs/daily-data-update-handoff.md）
-    for asset in ("index.html", "styles-v2.css", "app.js", "history-store.js", "journal-sync.js", "focus-technical.js", "focus-technical-data.js", "favicon.svg", "404.html", "robots.txt"):
+    for asset in ("index.html", "styles-v2.css", "app.js", "history-store.js", "journal-sync.js", "review-import.js", "focus-technical.js", "focus-technical-data.js", "favicon.svg", "404.html", "robots.txt"):
         shutil.copy2(SOURCE_DIR / asset, TARGET_DIR / asset)
     hero_source = SOURCE_DIR / "assets" / "hero.svg"
     if hero_source.is_dir():
@@ -1613,7 +1613,7 @@ def main() -> None:
     # 版本戳：正则容忍 ./ 前缀与既有 ?v=（旧写法精确匹配 'src="app.js"'，
     # 对实际引用 './app.js?v=...' 全部静默失效，戳永远停在首次手写值）
     index_html = re.sub(r'(href="(?:\./)?styles(?:-v2)?\.css)(?:\?v=[^"]*)?"', rf'\1?v={build_version}"', index_html)
-    index_html = re.sub(r'(src="(?:\./)?(?:app|history-store|journal-sync|focus-technical|focus-technical-data)\.js)(?:\?v=[^"]*)?"', rf'\1?v={build_version}"', index_html)
+    index_html = re.sub(r'(src="(?:\./)?(?:app|history-store|journal-sync|review-import|focus-technical|focus-technical-data)\.js)(?:\?v=[^"]*)?"', rf'\1?v={build_version}"', index_html)
     index_path.write_text(index_html, encoding="utf-8")
     data_dir = TARGET_DIR / "data"
     data_dir.mkdir(exist_ok=True)
@@ -1645,7 +1645,7 @@ def main() -> None:
                 "mysteelFundamentalSourceFile",
             )
         },
-        "outputs": ["index.html", "styles-v2.css", "app.js", "history-store.js", "journal-sync.js", "data/dashboard-meta.json", "data/snapshots/"],
+        "outputs": ["index.html", "styles-v2.css", "app.js", "history-store.js", "journal-sync.js", "review-import.js", "data/dashboard-meta.json", "data/snapshots/"],
     }
     with (TARGET_DIR / "run-manifest.json").open("w", encoding="utf-8") as handle:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)

@@ -46,7 +46,7 @@ const isLocalBuild = dir.replaceAll("\\", "/").includes("/output/research_dashbo
 if (isLocalBuild && fs.existsSync(webDir)) {
   /* 只比较构建原样复制的文件。index.html 的 ?v= 缓存戳会被构建重写，
      属预期差异，不能直接比。app.js 未同步 = 测的是旧代码，必须拦下。 */
-  const stale = ["app.js", "styles-v2.css"].filter((name) => {
+  const stale = ["app.js", "styles-v2.css", "review-import.js"].filter((name) => {
     const a = path.join(webDir, name);
     const b = path.join(dir, name);
     if (!fs.existsSync(a) || !fs.existsSync(b)) return false;
