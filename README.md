@@ -1,7 +1,8 @@
 # 期货席位资金面分析
-<p align="center">
-  <img src="assets/hero.svg" alt="期货席位资金面分析" width="840">
-</p>
+
+[![投研全景 · 观看演示](web/research_dashboard/assets/demo/cover.webp)](web/research_dashboard/assets/demo/demo.mp4)
+
+[▶ 观看演示 · 00:30 · MP4](web/research_dashboard/assets/demo/demo.mp4)　从盘后总览查看豆粕、CTA 评分、金属板块与历史数据。画面取自 2026-12-11 公开快照。
 
 本项目用于跟踪繁微 Fiona 主要期货公司席位资金面变化，并更新本地静态研究工作站与主力趋势表格辅助文件。
 

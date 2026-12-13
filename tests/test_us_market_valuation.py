@@ -173,8 +173,10 @@ class ValuationContinuityTests(unittest.TestCase):
     """回退取到的历史必须与最近一份含估值的快照逐月一致（同源连续性）。"""
 
     def test_matches_last_published_valuation_if_available(self):
-        snap_dir = (ROOT.parent / "futures-workstation-deploy2" / "us-market"
-                    / "data" / "snapshots")
+        deploy = ROOT.parent / "futures-workstation"
+        if not (deploy / "us-market/data/snapshots").is_dir():
+            deploy = ROOT.parent / "futures-workstation-deploy2"
+        snap_dir = deploy / "us-market" / "data" / "snapshots"
         if not snap_dir.exists():
             self.skipTest("部署仓不在同级目录，跳过连续性对照")
         prev = None

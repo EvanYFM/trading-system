@@ -1607,6 +1607,12 @@ def main() -> None:
     elif hero_source.is_file():
         (TARGET_DIR / "assets").mkdir(exist_ok=True)
         shutil.copy2(hero_source, TARGET_DIR / "assets" / "hero.svg")
+    for filename in ("cover.webp", "demo.mp4"):
+        demo = SOURCE_DIR / "assets" / "demo" / filename
+        if demo.is_file():
+            dest = TARGET_DIR / "assets" / "demo" / filename
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(demo, dest)
     build_version = datetime.now().strftime("%Y%m%d%H%M%S")
     index_path = TARGET_DIR / "index.html"
     index_html = index_path.read_text(encoding="utf-8")

@@ -35,4 +35,4 @@ jobs:
         run: |
           node --check web/research_dashboard/app.js
           node --check web/research_dashboard/journal-sync.js
-          node --test tests/journal-sync.test.js
+          node --test tests/*.test.js
