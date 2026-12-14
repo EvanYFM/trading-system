@@ -1262,6 +1262,16 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 }
 .trendmoney-block .sector-item { row-gap: 1px; padding: 7px 0; }
 
+/* 趋势资金观察组（2026-12-14）：高盛 / 国泰君安 / 中财 —— 只旁证方向，
+   与四要素同占整行，避免再开一列把 86px 的净额列挤扁 */
+.trendmoney-block .tm-watch {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px;
+  font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.trendmoney-block .tm-watch em { font-style: normal; margin-left: auto; }
+.trendmoney-block .tm-watch.is-align em { color: var(--up); }
+.trendmoney-block .tm-watch.is-oppose em { color: var(--down); }
+
 /* 金属板块观察（2026-12-07） */
 .metals-core { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }
 .metal-card { padding: 12px 14px; background: var(--paper-soft); border-left: 2px solid var(--line-strong); }

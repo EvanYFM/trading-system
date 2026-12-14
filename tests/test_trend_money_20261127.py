@@ -225,6 +225,80 @@ class TrendMoneyTests(unittest.TestCase):
 
         self.assertEqual([], result["windows"]["5"]["inflow"])
 
+    # ---- 观察组（2026-12-14 用户定：高盛 / 国泰君安 / 中财 纳入观察） ----
+
+    def test_watch_brokers_do_not_gate_common_direction(self):
+        """只有核心三家在榜也应照常计为共同方向；观察组缺席不是剔除理由。"""
+        mapping = {}
+        for date in DATES:
+            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300}
+        row = self._run(mapping)["windows"]["5"]["inflow"][0]
+
+        self.assertEqual(3000, row["total"])
+        self.assertEqual({"高盛": None, "国泰君安": None, "中财": None}, row["watch"])
+        self.assertEqual("观察组 0/3 在榜", row["watchAlign"])
+
+    def test_watch_amount_never_enters_total(self):
+        """观察组净额再大也不能进合计——它们是旁证，不是判据。"""
+        mapping = {}
+        for date in DATES:
+            mapping[(date, "CU")] = {
+                "海通": 100, "东证": 200, "永安": 300,
+                "高盛": 99999, "国泰君安": 99999, "中财": 99999,
+            }
+        row = self._run(mapping)["windows"]["5"]["inflow"][0]
+
+        self.assertEqual(3000, row["total"])
+        self.assertEqual(99999 * 5, row["watch"]["高盛"])
+
+    def test_watch_alignment_labels(self):
+        base = {"海通": 100, "东证": 200, "永安": 300}          # 核心偏多：+3000
+
+        def align(watch):
+            mapping = {}
+            for date in DATES:
+                mapping[(date, "CU")] = {**base, **watch}
+            return self._run(mapping)["windows"]["5"]["inflow"][0]["watchAlign"]
+
+        self.assertEqual("观察组同向", align({"高盛": 10, "国泰君安": 20, "中财": 30}))
+        self.assertEqual("观察组反向", align({"高盛": -10, "国泰君安": -20, "中财": -30}))
+        self.assertEqual("观察组相左", align({"高盛": 10, "国泰君安": -20, "中财": 30}))
+
+    def test_watch_partial_presence_is_not_guessed(self):
+        """两家在榜不猜方向，只报 n/3；在榜那家的数值仍按实际天数累计。"""
+        mapping = {}
+        for date in DATES:
+            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300,
+                                     "高盛": 10, "国泰君安": 20}
+        row = self._run(mapping)["windows"]["5"]["inflow"][0]
+
+        self.assertEqual("观察组 2/3 在榜", row["watchAlign"])
+        self.assertEqual(50, row["watch"]["高盛"])
+        self.assertIsNone(row["watch"]["中财"])
+
+    def test_watch_single_day_presence_summed_without_zero_fill(self):
+        """窗口内只有 1 天在榜：只累加那 1 天，不按 5 天补 0。"""
+        mapping = {(DATES[-1], "CU"): {"海通": 100, "东证": 200, "永安": 300,
+                                       "高盛": 7, "国泰君安": 8, "中财": 9}}
+        for date in DATES[:-1]:
+            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300}
+        row = self._run(mapping)["windows"]["5"]["inflow"][0]
+
+        self.assertEqual(7, row["watch"]["高盛"])
+        self.assertEqual("观察组同向", row["watchAlign"])
+
+    def test_watch_coverage_reports_symbols_with_all_three(self):
+        mapping = {}
+        for date in DATES:
+            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300,
+                                     "高盛": 10, "国泰君安": 20, "中财": 30}
+            mapping[(date, "AL")] = {"海通": 100, "东证": 100, "永安": 100,
+                                     "高盛": 10, "国泰君安": 20}
+        result = self._run(mapping, symbols=("CU", "AL"))
+
+        self.assertEqual(1, result["watchCoverage"]["latestAllWatch"])
+        self.assertEqual(["高盛", "国泰君安", "中财"], result["watchBrokers"])
+
 
 if __name__ == "__main__":
     unittest.main()
