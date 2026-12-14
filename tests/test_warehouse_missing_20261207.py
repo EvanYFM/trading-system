@@ -83,5 +83,66 @@ class WarehouseWindowTests(unittest.TestCase):
         self.assertIn("缺披露", "；".join(evidence))
 
 
+class WarehouseChangeReasonTests(unittest.TestCase):
+    """源端在「水平未变」时留空 ADDCHANGE，与「源端缺披露」外观相同。
+
+    实测（近 30 份、4.2 万条）：change 为空 12,951 条**全部**水平与上一期相同，
+    「水平变了却为空」0 条 —— 所以可以按相邻水平判定，不需要猜。
+    """
+
+    def _rows(self, entries):
+        return {"M": [
+            {"sourceDate": f"2026-12-{index + 1:02d}", "warehouse_receipt": level, "change": change}
+            for index, (level, change) in enumerate(entries)
+        ]}
+
+    def _reasons(self, entries):
+        rows = normalize_warehouse_history(self._rows(entries))["M"]
+        return [row["changeReason"] for row in rows]
+
+    def test_ok_when_change_present(self):
+        self.assertEqual(["OK"], self._reasons([(1000, 100)]))
+
+    def test_unchanged_when_level_repeats(self):
+        """报告里的豆粕形态：水平不变、change 为空。"""
+        self.assertEqual(["OK", "UNCHANGED", "UNCHANGED"],
+                         self._reasons([(44715, 6750), (44715, None), (44715, None)]))
+
+    def test_undisclosed_when_level_changes_without_change(self):
+        self.assertEqual(["OK", "UNDISCLOSED"], self._reasons([(44715, 6750), (47715, None)]))
+
+    def test_no_baseline_on_first_row(self):
+        self.assertEqual(["NO_BASELINE"], self._reasons([(44715, None)]))
+
+    def test_level_missing_breaks_baseline(self):
+        """跨过缺口不与更早的水平比对：紧随缺口的首条应无基线。"""
+        self.assertEqual(["OK", "LEVEL_MISSING", "NO_BASELINE"],
+                         self._reasons([(44715, 6750), (None, -33549), (47715, None)]))
+
+    def test_change_is_not_fabricated_as_zero(self):
+        """UNCHANGED 只标注原因，不把 change 改成 0。"""
+        rows = normalize_warehouse_history(self._rows([(44715, 6750), (44715, None)]))["M"]
+        self.assertIsNone(rows[1]["change"])
+        self.assertEqual("UNCHANGED", rows[1]["changeReason"])
+
+    def test_carry_still_works_when_change_missing(self):
+        """carry 只用绝对量，change 为空不影响仓单因子。"""
+        fundamentals = {
+            "warehouseReceipt": [
+                {"sourceDate": f"2026-12-{index + 1:02d}", "warehouse_receipt": level,
+                 "change": change, "changeReason": reason}
+                for index, (level, change, reason) in enumerate([
+                    (40000, 0, "OK"), (41000, 1000, "OK"), (42000, 1000, "OK"),
+                    (43000, 1000, "OK"), (43000, None, "UNCHANGED"), (44000, 1000, "OK"),
+                ])
+            ]
+        }
+        value, evidence = carry_factor(fundamentals)
+
+        self.assertIsNotNone(value)
+        self.assertIn("+4,000", "；".join(evidence))
+        self.assertNotIn("缺披露", "；".join(evidence))
+
+
 if __name__ == "__main__":
     unittest.main()

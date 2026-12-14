@@ -703,9 +703,27 @@ function fundamentalEvidence(item) {
     ${actualOrPending("cost", "成本", "主流企业现金成本尚未定位稳定口径。")}
     ${actualOrPending("inventory", "库存", "社会库存与产业库存尚未定位稳定口径。")}
     ${facts.some((fact) => fact.dimension === "international") ? actualOrPending("international", "内外盘价差", "") : ""}
-    <article class="fundamental-fact chart-fact"><small>仓单</small><strong>${latestWarehouse && latestWarehouse.warehouse_receipt != null ? technicalValue(latestWarehouse.warehouse_receipt, 0) : "暂无"}</strong><p>${!latestWarehouse ? "东方财富库存数据未覆盖该品种" : latestWarehouse.warehouse_receipt == null ? `${escapeHtml(latestWarehouse.sourceDate)} · 源端未披露绝对量${latestWarehouse.sourceChange != null ? `（源报变化 ${formatSigned(latestWarehouse.sourceChange, 0)}，基准不可核）` : ""}` : `${escapeHtml(latestWarehouse.sourceDate)} · 当日变化 ${formatSigned(latestWarehouse.change, 0)}`}</p>${factLineChart(warehouse, "warehouse_receipt", `${item.variety}仓单`)}</article>
+    <article class="fundamental-fact chart-fact"><small>仓单</small><strong>${latestWarehouse && latestWarehouse.warehouse_receipt != null ? technicalValue(latestWarehouse.warehouse_receipt, 0) : "暂无"}</strong><p>${!latestWarehouse ? "东方财富库存数据未覆盖该品种" : latestWarehouse.warehouse_receipt == null ? `${escapeHtml(latestWarehouse.sourceDate)} · 源端未披露绝对量${latestWarehouse.sourceChange != null ? `（源报变化 ${formatSigned(latestWarehouse.sourceChange, 0)}，基准不可核）` : ""}` : `${escapeHtml(latestWarehouse.sourceDate)} · ${warehouseChangeLabel(warehouse, latestWarehouse)}`}</p>${factLineChart(warehouse, "warehouse_receipt", `${item.variety}仓单`)}</article>
     <article class="fundamental-fact chart-fact"><small>期现基差</small><strong class="${latestBasis ? signClass(latestBasis.basis) : ""}">${latestBasis ? technicalValue(latestBasis.basis, 2) : "暂无"}</strong><p>${latestBasis ? `${escapeHtml(latestBasis.sourceDate)} · 现货价减主力期货价` : "公开期现表未覆盖该品种"}</p>${factLineChart(basis, "basis", `${item.variety}期现基差`)}</article>
   </div>`;
+}
+
+/* 仓单当日变化的三种状态（FW-002，2026-12-14）。
+   源端在「水平未变」时不写 ADDCHANGE 而是留空，与「源端缺披露」长得一样。
+   新快照带 changeReason 直接读；旧快照没有该字段时按相邻两期水平现场判定。 */
+function warehouseChangeLabel(rows, latest) {
+  if (latest.change != null) return `当日变化 ${formatSigned(latest.change, 0)}`;
+  let reason = latest.changeReason;
+  if (!reason) {
+    const index = rows.indexOf(latest);
+    const previous = index > 0 ? rows[index - 1] : null;
+    const previousLevel = previous?.warehouse_receipt;
+    reason = previousLevel == null ? "NO_BASELINE"
+      : Number(previousLevel) === Number(latest.warehouse_receipt) ? "UNCHANGED" : "UNDISCLOSED";
+  }
+  if (reason === "UNCHANGED") return "水平未变（源未列变化值）";
+  if (reason === "NO_BASELINE") return "首期无对比基准";
+  return "源端未披露变化值";
 }
 
 function technicalValue(value, digits = 2, suffix = "") {

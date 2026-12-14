@@ -362,22 +362,42 @@ def technical_index(payload: dict[str, object]) -> dict[str, dict[str, object]]:
 
 
 def normalize_warehouse_history(indexed: dict[str, list[dict[str, object]]]) -> dict[str, list[dict[str, object]]]:
-    """仓单缺失语义归一化（2026-12-07 运维周报 FW-002）。
+    """仓单缺失语义归一化，并给出 change 的原因枚举（2026-12-07 FW-002 / 2026-12-14 收尾）。
 
-    上游东方财富在「绝对量为空」时仍会给出非零 ADDCHANGE：
-    20261204 文件 1806 行里有 34 行如此，豆粕 2026-11-30 就是
-    绝对量空、变化量 −33,549（恰好等于把空值当 0 减出来）。
+    上游东方财富有两种空值，含义不同：
+    1. 绝对量为空（ON_WARRANT_NUM 无值）→ 当日未披露，**不能当 0**；
+    2. 绝对量有值、ADDCHANGE 为空 → 实测全部是「水平未变」：
+       近 30 份快照里 change 为空共 12,951 条、水平全部与上一期相同，
+       「水平变了却为空」0 条。源端用空值表达「无变化」而不是写 0。
 
-    我们无法区分「真零」与「未披露」——近 5 份源文件里显式 0 出现 0 次，
-    源端一律用空值表达。因此不猜：change 置 None，原值留在 sourceChange，
-    并标 levelMissing，让前端显示「源端缺披露」而不是一个没有基准的变动。
+    因此 change 保持 None（不伪造 0），另给 changeReason：
+      OK              源端给了变化值
+      UNCHANGED       水平与上一期相同，源端未列变化值（等价于 0，但不写死）
+      UNDISCLOSED     紧邻上期有值、本期水平变了但变化值缺失（本轮 0 例，留作防御）
+      NO_BASELINE     序列首条或紧随缺口，没有紧邻基线可比
+      LEVEL_MISSING   绝对量本身缺失
     """
     for rows in indexed.values():
+        previous: float | None = None
         for row in rows:
-            if row.get("warehouse_receipt") is None:
-                row["sourceChange"] = row.get("change")
+            level = row.get("warehouse_receipt")
+            change = row.get("change")
+            if level is None:
+                row["sourceChange"] = change
                 row["change"] = None
                 row["levelMissing"] = True
+                row["changeReason"] = "LEVEL_MISSING"
+                previous = None          # 断开紧邻基线，跨缺口不比对
+                continue
+            if change is not None:
+                row["changeReason"] = "OK"
+            elif previous is None:
+                row["changeReason"] = "NO_BASELINE"
+            elif float(level) == previous:
+                row["changeReason"] = "UNCHANGED"
+            else:
+                row["changeReason"] = "UNDISCLOSED"
+            previous = float(level)
     return indexed
 
 
