@@ -299,11 +299,11 @@ function renderMetals() {
     </tr>`).join("")}</tbody></table>`;
 }
 
-/* 四之二 趋势资金：海通 / 东证 / 永安三家的共同加多与加空（2026-11-27 用户定）。
-   这三家资金切换灵活、偏趋势跟随，单独合成一个指标看"是否在同一品种上同向加仓"。
-   窗口只有 1/3/5 日——与上面的 5/10/20 分开，因为这里关心的是短期共振。
-   2026-12-14 用户定：高盛 / 国泰君安 / 中财「纳入观察」——只旁证方向，
-   不并入三家判据（三家覆盖差一个量级，并入会把列表压成个位数）。 */
+/* 四之二 趋势资金：海通 / 东证 / 永安 + 高盛 / 国泰君安 / 中财 六家前五汇总。
+   口径（2026-12-14 用户定，取代原「三家同日同向」）：每家各自取窗口净额前五
+   （净多 / 净空分开排），六家合并后按品种去重；上榜家数 = 有几家在同一方向上
+   动了它。不再要求六家同时同向——覆盖差一个量级，六家交集只剩 3 个品种。
+   窗口只有 1/3/5 日：这几家偏短线切换，10 日窗口把节奏抹平了。 */
 function renderTrendMoney() {
   const data = currentSnapshot().trendMoney || {};
   const windows = data.windows || {};
@@ -313,37 +313,31 @@ function renderTrendMoney() {
     return;
   }
   const active = available.includes(state.tmWindow) ? state.tmWindow : available[0];
-  const group = windows[active] || { inflow: [], outflow: [] };
+  const group = windows[active] || { long: [], short: [] };
   const brokers = data.brokers || [];
-  const watchBrokers = data.watchBrokers || [];
-  const watchLine = (row) => {
-    if (!watchBrokers.length) return "";
-    const align = row.watchAlign || "";
-    const cls = align === "观察组同向" ? "is-align" : align === "观察组反向" ? "is-oppose" : "";
-    const cells = watchBrokers.map((name) => {
-      const value = (row.watch || {})[name];
-      return `<small class="${value == null ? "neutral-text" : signClass(value)}">${escapeHtml(name)} ${value == null ? "—" : formatSigned(value, 0)}</small>`;
-    }).join("");
-    return `<span class="tm-watch ${cls}">${cells}<em>${escapeHtml(align)}</em></span>`;
-  };
-  const list = (rows, cls, title) => `<div class="sector-side"><div class="side-title ${cls}">${title}（${active}日）</div>${rows.map((row) => `
-    <button class="sector-item" data-open-symbol="${escapeHtml(row.symbol)}" aria-label="查看${escapeHtml(row.variety)}详情">
+  const topN = data.topN || 5;
+  const entry = (row) => {
+    const others = row.counterpart || [];
+    return `<button class="sector-item" data-open-symbol="${escapeHtml(row.symbol)}" aria-label="查看${escapeHtml(row.variety)}详情">
       <span class="sector-item-name">${escapeHtml(row.variety)} <small>${escapeHtml(row.symbol)}</small><em>${escapeHtml(row.sector || "")}</em></span>
-      <span class="${signClass(row.total)}"><small>三家净额 · ${escapeHtml(row.driver || "—")}</small><strong>${formatSigned(row.total, 0)} 手</strong></span>
-      <span class="tm-parts">${brokers.map((name) => `<small class="${signClass(row.brokers[name])}">${escapeHtml(name)} ${formatSigned(row.brokers[name], 0)}</small>`).join("")}</span>
+      <span class="${signClass(row.total)}"><small>六家合计 · ${escapeHtml(row.driver || "—")}</small><strong>${formatSigned(row.total, 0)} 手</strong></span>
+      <span class="tm-hits"><small>上榜</small><strong>${row.count}/${brokers.length} 家</strong></span>
+      <span class="tm-names">${escapeHtml((row.brokers || []).join(" / ")) || "—"}</span>
       <span class="tm-ratio">${row.parts ? `加多 ${formatSigned(row.parts.addLong, 0)} · 减多 ${formatSigned(row.parts.reduceLong, 0)} · 加空 ${formatSigned(row.parts.addShort, 0)} · 减空 ${formatSigned(row.parts.reduceShort, 0)}` : ""}</span>
-      ${watchLine(row)}
-    </button>`).join("") || `<p class="empty-side">该窗口没有三家同向的品种</p>`}</div>`;
+      ${row.conflict ? `<span class="tm-conflict">多空并存：另有 ${others.length} 家列${row.side === "净多" ? "净空" : "净多"}（${escapeHtml(others.join(" / "))}），已按六家合计归侧</span>` : ""}
+    </button>`;
+  };
+  const list = (rows, cls, title) => `<div class="sector-side"><div class="side-title ${cls}">${title}（${active}日）</div>${rows.map(entry).join("") || `<p class="empty-side">该窗口没有品种进榜</p>`}</div>`;
 
   $("#trendMoneyGrid").innerHTML = `<article class="sector-block netflow-block bigmoney-block trendmoney-block">
     <div class="sector-title">
-      <strong>趋势资金 · 三家共同方向</strong>
+      <strong>趋势资金 · 六家前五汇总</strong>
       <div class="bm-tabs" role="tablist">${available.map((key) => `<button role="tab" data-tm-window="${key}" class="${key === active ? "is-active" : ""}" aria-selected="${key === active}">${key} 日</button>`).join("")}</div>
-      <span class="sector-count">${escapeHtml((data.brokers || []).join(" / "))} · 数据日 ${escapeHtml(data.asOf || "")} · 可用 ${data.coverage?.latestAllThree ?? "—"} 个品种${watchBrokers.length ? ` · 观察组 ${escapeHtml(watchBrokers.join(" / "))}（三家齐备 ${data.watchCoverage?.latestAllWatch ?? "—"} 个）` : ""}</span>
+      <span class="sector-count">${escapeHtml(brokers.join(" / "))} · 每家前 ${topN} · 数据日 ${escapeHtml(data.asOf || "")} · 覆盖 ${data.coverage?.rankedSymbols ?? "—"} 个品种</span>
     </div>
     <div class="sector-sides">
-      ${list(group.inflow || [], "bull-text", "共同加多")}
-      ${list(group.outflow || [], "bear-text", "共同加空")}
+      ${list(group.long || [], "bull-text", "净多榜·汇总去重")}
+      ${list(group.short || [], "bear-text", "净空榜·汇总去重")}
     </div>
     <p class="sector-note">${escapeHtml(data.note || "")}单位是手；金额未单列，避免与上方「内资+外资」的金额口径混读。</p>
   </article>`;

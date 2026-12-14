@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
-"""趋势资金（海通 / 东证 / 永安 三家共同方向）的回归测试。
+"""趋势资金（六家前五汇总）的回归测试。
 
-2026-11-27 用户需求：三家单独汇成一个指标，看 3/5/10 日内是否在同一品种上同向加仓。
+2026-11-27 用户需求：三家单独汇成一个指标，看是否在同一品种上同向加仓。
+2026-12-14 用户改为：**六家**（海通 / 东证 / 永安 / 高盛 / 国泰君安 / 中财）
+各自取每日净多前五与净空前五，汇总后按品种去重；不再要求六家同时同向。
 
 关键口径：
 - 交易所只公布前 20 名会员，缺席 ≠ 零持仓 → 缺失必须排除，不能当 0 相加
-- 共同方向 = 最新日三家都在榜 + 窗口内每家至少 W-1 天有数据 + 三家累计同号
+- 每家各取前 5（净多为正、净空为负，分别排名），六家合并后按品种去重
+- 同一品种被某家列多、又被另一家列空时只出现一次：按六家合计归侧并标 conflict
 """
 import pathlib
 import sys
@@ -68,134 +71,114 @@ class TrendMoneyTests(unittest.TestCase):
         )
         return build.build_trend_money("20261126", [instrument(symbol) for symbol in symbols])
 
-    def test_three_brokers_same_direction_counts(self):
+    def test_roster_is_six_brokers(self):
+        self.assertEqual(
+            ("海通", "东证", "永安", "高盛", "国泰君安", "中财"),
+            build.TREND_MONEY_BROKERS,
+        )
+        self.assertEqual(5, build.TREND_MONEY_TOP_N)
+
+    def test_union_dedup_across_brokers(self):
+        """三家列同一品种 → 只出现一次，上榜家数 = 3，排在最前。"""
+        mapping = {(DATES[-1], "CU"): {"海通": 100, "高盛": 80, "东证": 20},
+                   (DATES[-1], "AL"): {"海通": 50},
+                   (DATES[-1], "ZN"): {"中财": 30}}
+        long = self._run(mapping, symbols=("CU", "AL", "ZN"))["windows"]["1"]["long"]
+
+        self.assertEqual(["CU", "AL", "ZN"], [row["symbol"] for row in long])
+        self.assertEqual([3, 1, 1], [row["count"] for row in long])
+        self.assertEqual(["海通", "东证", "高盛"], long[0]["brokers"])
+        self.assertEqual(200, long[0]["total"])
+
+    def test_each_broker_capped_at_top_five(self):
+        """单家 6 个净多品种时只取前 5（净额最大的五个）。"""
         mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300}
-        result = self._run(mapping)
-        five = result["windows"]["5"]
+        for index in range(6):
+            mapping[(DATES[-1], f"S{index}")] = {"海通": 10 * (index + 1)}
+        long = self._run(mapping, symbols=tuple(f"S{i}" for i in range(6)))["windows"]["1"]["long"]
 
-        self.assertEqual([row["symbol"] for row in five["inflow"]], ["CU"])
-        self.assertEqual(3000, five["inflow"][0]["total"])
-        self.assertEqual({"海通": 500, "东证": 1000, "永安": 1500}, five["inflow"][0]["brokers"])
-
-    def test_mixed_directions_go_to_partial(self):
-        mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {"海通": 100, "东证": -200, "永安": 300}
-        result = self._run(mapping)
-
-        self.assertEqual([], result["windows"]["5"]["inflow"])
-        self.assertEqual([], result["windows"]["5"]["outflow"])
-        self.assertEqual(["CU"], [row["symbol"] for row in result["windows"]["5"]["partial"]])
-
-    def test_missing_broker_on_latest_day_is_excluded(self):
-        """最新日只有两家在榜，不能判为「共同」。"""
-        mapping = {}
-        for date in DATES[:-1]:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300}
-        mapping[(DATES[-1], "CU")] = {"海通": 100, "东证": 200}
-        result = self._run(mapping)
-
-        self.assertEqual([], result["windows"]["5"]["inflow"])
-        self.assertEqual([], result["windows"]["5"]["partial"])
+        self.assertEqual(["S5", "S4", "S3", "S2", "S1"], [row["symbol"] for row in long])
 
     def test_absence_is_not_zero(self):
-        """缺席日不能按 0 计入合计——否则「没数据」会被读成「没动作」。"""
+        """窗口内缺席的天数不计入，也不补 0。"""
         mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300}
-        del mapping[(DATES[-2], "CU")]["永安"]          # 中间缺一天（仍满足 W-1）
-        result = self._run(mapping)
-        row = result["windows"]["5"]["inflow"][0]
+        for date in DATES[-4:]:
+            mapping[(date, "CU")] = {"海通": 100}
+        row = self._run(mapping)["windows"]["5"]["long"][0]
 
-        self.assertEqual(1200, row["brokers"]["永安"])   # 4 天 × 300，而不是 5 天含 0
-        self.assertEqual(1, row["missing"]["永安"])
+        self.assertEqual(400, row["total"])
+        self.assertEqual(1, row["count"])
 
-    def test_too_many_missing_days_is_partial(self):
-        mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300}
-        for date in DATES[-3:-1]:                        # 5 日窗口缺 2 天
-            del mapping[(date, "CU")]["永安"]
+    def test_flat_net_not_ranked(self):
+        """净额为 0 不是方向，不进任何一榜。"""
+        mapping = {(DATES[-1], "CU"): {"海通": 0}}
         result = self._run(mapping)
 
-        self.assertEqual([], result["windows"]["5"]["inflow"])
-        self.assertEqual(["CU"], [row["symbol"] for row in result["windows"]["5"]["partial"]])
+        self.assertEqual([], result["windows"]["1"]["long"])
+        self.assertEqual([], result["windows"]["1"]["short"])
 
-    def test_other_brokers_ignored(self):
-        mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300, "中信": 99999}
-        result = self._run(mapping)
+    def test_conflict_listed_once_and_sided_by_total(self):
+        """多空并存只出现一次：按六家合计归侧，反侧家数写在 counterpart。"""
+        mapping = {(DATES[-1], "CU"): {"海通": 1000, "中财": -800}}
+        group = self._run(mapping)["windows"]["1"]
 
-        self.assertEqual(3000, result["windows"]["5"]["inflow"][0]["total"])
+        self.assertEqual([], group["short"])
+        row = group["long"][0]
+        self.assertEqual(200, row["total"])
+        self.assertEqual(1, row["count"])
+        self.assertEqual(["海通"], row["brokers"])
+        self.assertEqual(["中财"], row["counterpart"])
+        self.assertTrue(row["conflict"])
 
-    def test_windows_use_last_n_days(self):
-        mapping = {}
-        for index, date in enumerate(DATES):
-            mapping[(date, "CU")] = {"海通": 100 * (index + 1), "东证": 100, "永安": 100}
-        result = self._run(mapping)
+    def test_short_side_ranks_most_negative(self):
+        mapping = {(DATES[-1], "CU"): {"海通": -100},
+                   (DATES[-1], "AL"): {"海通": -900, "国泰君安": -50},
+                   (DATES[-1], "ZN"): {"海通": -300}}
+        short = self._run(mapping, symbols=("CU", "AL", "ZN"))["windows"]["1"]["short"]
 
-        # 最近 3 天：海通 300+400+500 = 1200，东证 300，永安 300 → 1800
-        self.assertEqual(1800, result["windows"]["3"]["inflow"][0]["total"])
-        # 最近 5 天：海通 100+200+300+400+500 = 1500，东证 500，永安 500 → 2500
-        self.assertEqual(2500, result["windows"]["5"]["inflow"][0]["total"])
+        self.assertEqual(["AL", "ZN", "CU"], [row["symbol"] for row in short])
+        self.assertEqual(-950, short[0]["total"])
 
-    def test_single_day_window_uses_only_latest(self):
-        """1 日窗口只看当日：前面几天的大额同向不能带进来。"""
-        mapping = {}
-        for date in DATES[:-1]:
-            mapping[(date, "CU")] = {"海通": 99999, "东证": 99999, "永安": 99999}
-        mapping[(DATES[-1], "CU")] = {"海通": 10, "东证": 20, "永安": 30}
-        result = self._run(mapping)
+    def test_sorted_by_hit_count_then_size(self):
+        mapping = {(DATES[-1], "CU"): {"海通": 10, "东证": 10, "高盛": 10},
+                   (DATES[-1], "AL"): {"海通": 900, "东证": 900}}
+        long = self._run(mapping, symbols=("CU", "AL"))["windows"]["1"]["long"]
 
-        self.assertEqual(60, result["windows"]["1"]["inflow"][0]["total"])
-        # 5 日窗口把前 4 天的大额都算进来：4 × 99999 × 3 家 + 当日 60
-        self.assertEqual(99999 * 3 * 4 + 60, result["windows"]["5"]["inflow"][0]["total"])
+        self.assertEqual(["CU", "AL"], [row["symbol"] for row in long])
+        self.assertEqual([3, 2], [row["count"] for row in long])
 
-    def test_single_day_needs_no_history_quorum(self):
-        """W=1 时「≥W−1 天有数据」应为 0，即只要当日三家在榜即可判定。"""
-        mapping = {(DATES[-1], "CU"): {"海通": 10, "东证": 20, "永安": 30}}
-        result = self._run(mapping)
-
-        self.assertEqual(60, result["windows"]["1"]["inflow"][0]["total"])
-        # 3 日窗口需要至少 2 天，只有 1 天数据 → 进 partial
-        self.assertEqual([], result["windows"]["3"]["inflow"])
-
-    def test_parts_are_summed_across_brokers_and_window(self):
-        """四个分项独立累加，且恒等式 net = 加多 − 减多 − 加空 + 减空 成立。"""
+    def test_parts_identity_holds_after_aggregation(self):
+        """四个分项按六家在榜天数累加，恒等式 net = 加多 − 减多 − 加空 + 减空 成立。"""
         mapping = {}
         for date in DATES[-3:]:
             mapping[(date, "CU")] = {
-                # net 必须与四要素自洽：200−50−20+70 = 200
+                # 200 − 50 − 20 + 70 = 200
                 "海通": {"net": 200, "addLong": 200, "reduceLong": 50, "addShort": 20, "reduceShort": 70},
-                "东证": {"net": 200, "addLong": 200, "reduceLong": 50, "addShort": 20, "reduceShort": 70},
-                "永安": {"net": 200, "addLong": 200, "reduceLong": 50, "addShort": 20, "reduceShort": 70},
+                "中财": {"net": 100, "addLong": 150, "reduceLong": 30, "addShort": 10, "reduceShort": -10},
             }
-        row = self._run(mapping)["windows"]["3"]["inflow"][0]
+        row = self._run(mapping)["windows"]["3"]["long"][0]
         parts = row["parts"]
 
-        scale = 3 * 3                                    # 3 家 × 3 天
-        self.assertEqual(200 * scale, parts["addLong"])
-        self.assertEqual(50 * scale, parts["reduceLong"])
-        self.assertEqual(20 * scale, parts["addShort"])
-        self.assertEqual(70 * scale, parts["reduceShort"])
-        self.assertEqual(200 * scale, row["total"])
+        self.assertEqual(300 * 3, row["total"])
+        self.assertEqual(200 * 3 + 150 * 3, parts["addLong"])
+        self.assertEqual(50 * 3 + 30 * 3, parts["reduceLong"])
+        self.assertEqual(20 * 3 + 10 * 3, parts["addShort"])
+        self.assertEqual(70 * 3 - 10 * 3, parts["reduceShort"])
         # 恒等式：net = 加多 − 减多 − 加空 + 减空
         self.assertEqual(row["total"],
                          parts["addLong"] - parts["reduceLong"] - parts["addShort"] + parts["reduceShort"])
 
-    def test_driver_prefers_new_longs(self):
+    def test_driver_uses_aggregated_parts(self):
         mapping = {}
         for date in DATES[-3:]:
             mapping[(date, "CU")] = {
                 broker: {"net": 1000, "addLong": 1000, "reduceLong": 0, "addShort": 0, "reduceShort": 10}
-                for broker in ("海通", "东证", "永安")
+                for broker in build.TREND_MONEY_BROKERS
             }
-        row = self._run(mapping)["windows"]["3"]["inflow"][0]
+        row = self._run(mapping)["windows"]["3"]["long"][0]
 
         self.assertEqual("加多驱动", row["driver"])
+        self.assertEqual(6, row["count"])
 
     def test_driver_detects_short_covering(self):
         """净增主要来自空头回补时，不能读成新多进场。"""
@@ -203,9 +186,9 @@ class TrendMoneyTests(unittest.TestCase):
         for date in DATES[-3:]:
             mapping[(date, "CU")] = {
                 broker: {"net": 1000, "addLong": 20, "reduceLong": 0, "addShort": 0, "reduceShort": 980}
-                for broker in ("海通", "东证", "永安")
+                for broker in build.TREND_MONEY_BROKERS
             }
-        row = self._run(mapping)["windows"]["3"]["inflow"][0]
+        row = self._run(mapping)["windows"]["3"]["long"][0]
 
         self.assertEqual("减空驱动", row["driver"])
 
@@ -214,90 +197,46 @@ class TrendMoneyTests(unittest.TestCase):
         for date in DATES[-3:]:
             mapping[(date, "CU")] = {
                 broker: {"net": 1000, "addLong": 600, "reduceLong": 0, "addShort": 0, "reduceShort": 500}
-                for broker in ("海通", "东证", "永安")
+                for broker in build.TREND_MONEY_BROKERS
             }
-        row = self._run(mapping)["windows"]["3"]["inflow"][0]
+        row = self._run(mapping)["windows"]["3"]["long"][0]
 
         self.assertEqual("混合", row["driver"])
+
+    def test_windows_use_last_n_days(self):
+        mapping = {}
+        for index, date in enumerate(DATES):
+            mapping[(date, "CU")] = {"海通": 100 * (index + 1)}
+        result = self._run(mapping)
+
+        # 最近 3 天：300+400+500；最近 5 天：100…500 合计 1500
+        self.assertEqual(1200, result["windows"]["3"]["long"][0]["total"])
+        self.assertEqual(1500, result["windows"]["5"]["long"][0]["total"])
+
+    def test_single_day_window_uses_only_latest(self):
+        """1 日窗口只看当日：前面几天的大额不能带进来。"""
+        mapping = {}
+        for date in DATES[:-1]:
+            mapping[(date, "CU")] = {"海通": 99999}
+        mapping[(DATES[-1], "CU")] = {"海通": 10}
+        result = self._run(mapping)
+
+        self.assertEqual(10, result["windows"]["1"]["long"][0]["total"])
+        self.assertEqual(99999 * 4 + 10, result["windows"]["5"]["long"][0]["total"])
+
+    def test_coverage_counts_symbols_with_rows(self):
+        mapping = {(DATES[-1], "CU"): {"海通": 10},
+                   (DATES[-1], "AL"): {"中财": 10}}
+        result = self._run(mapping, symbols=("CU", "AL"))
+
+        self.assertEqual(2, result["coverage"]["rankedSymbols"])
+        self.assertEqual(2, result["coverage"]["universe"])
 
     def test_empty_input_is_safe(self):
         result = self._run({})
 
-        self.assertEqual([], result["windows"]["5"]["inflow"])
-
-    # ---- 观察组（2026-12-14 用户定：高盛 / 国泰君安 / 中财 纳入观察） ----
-
-    def test_watch_brokers_do_not_gate_common_direction(self):
-        """只有核心三家在榜也应照常计为共同方向；观察组缺席不是剔除理由。"""
-        mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300}
-        row = self._run(mapping)["windows"]["5"]["inflow"][0]
-
-        self.assertEqual(3000, row["total"])
-        self.assertEqual({"高盛": None, "国泰君安": None, "中财": None}, row["watch"])
-        self.assertEqual("观察组 0/3 在榜", row["watchAlign"])
-
-    def test_watch_amount_never_enters_total(self):
-        """观察组净额再大也不能进合计——它们是旁证，不是判据。"""
-        mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {
-                "海通": 100, "东证": 200, "永安": 300,
-                "高盛": 99999, "国泰君安": 99999, "中财": 99999,
-            }
-        row = self._run(mapping)["windows"]["5"]["inflow"][0]
-
-        self.assertEqual(3000, row["total"])
-        self.assertEqual(99999 * 5, row["watch"]["高盛"])
-
-    def test_watch_alignment_labels(self):
-        base = {"海通": 100, "东证": 200, "永安": 300}          # 核心偏多：+3000
-
-        def align(watch):
-            mapping = {}
-            for date in DATES:
-                mapping[(date, "CU")] = {**base, **watch}
-            return self._run(mapping)["windows"]["5"]["inflow"][0]["watchAlign"]
-
-        self.assertEqual("观察组同向", align({"高盛": 10, "国泰君安": 20, "中财": 30}))
-        self.assertEqual("观察组反向", align({"高盛": -10, "国泰君安": -20, "中财": -30}))
-        self.assertEqual("观察组相左", align({"高盛": 10, "国泰君安": -20, "中财": 30}))
-
-    def test_watch_partial_presence_is_not_guessed(self):
-        """两家在榜不猜方向，只报 n/3；在榜那家的数值仍按实际天数累计。"""
-        mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300,
-                                     "高盛": 10, "国泰君安": 20}
-        row = self._run(mapping)["windows"]["5"]["inflow"][0]
-
-        self.assertEqual("观察组 2/3 在榜", row["watchAlign"])
-        self.assertEqual(50, row["watch"]["高盛"])
-        self.assertIsNone(row["watch"]["中财"])
-
-    def test_watch_single_day_presence_summed_without_zero_fill(self):
-        """窗口内只有 1 天在榜：只累加那 1 天，不按 5 天补 0。"""
-        mapping = {(DATES[-1], "CU"): {"海通": 100, "东证": 200, "永安": 300,
-                                       "高盛": 7, "国泰君安": 8, "中财": 9}}
-        for date in DATES[:-1]:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300}
-        row = self._run(mapping)["windows"]["5"]["inflow"][0]
-
-        self.assertEqual(7, row["watch"]["高盛"])
-        self.assertEqual("观察组同向", row["watchAlign"])
-
-    def test_watch_coverage_reports_symbols_with_all_three(self):
-        mapping = {}
-        for date in DATES:
-            mapping[(date, "CU")] = {"海通": 100, "东证": 200, "永安": 300,
-                                     "高盛": 10, "国泰君安": 20, "中财": 30}
-            mapping[(date, "AL")] = {"海通": 100, "东证": 100, "永安": 100,
-                                     "高盛": 10, "国泰君安": 20}
-        result = self._run(mapping, symbols=("CU", "AL"))
-
-        self.assertEqual(1, result["watchCoverage"]["latestAllWatch"])
-        self.assertEqual(["高盛", "国泰君安", "中财"], result["watchBrokers"])
+        self.assertEqual([], result["windows"]["5"]["long"])
+        self.assertEqual([], result["windows"]["5"]["short"])
 
 
 if __name__ == "__main__":

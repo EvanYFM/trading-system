@@ -1250,27 +1250,18 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 .tag.tag-vol { color: var(--muted); border-color: var(--line); font-weight: 400; font-variant-numeric: tabular-nums; }
 .tag.tag-hit { color: #fff; background: #A32D2D; border-color: #A32D2D; font-weight: 500; }
 
-/* 趋势资金（2026-11-27）：三列 —— 品种 / 三家合计 / 分项（海通·东证·永安各一行） */
-.trendmoney-block .sector-item { grid-template-columns: minmax(0, 1fr) 86px 116px; gap: 10px; }
-.trendmoney-block .tm-parts { display: flex; flex-direction: column; align-items: flex-end; gap: 0; white-space: nowrap; }
-.trendmoney-block .tm-parts small { font-size: 10px; line-height: 1.5; font-variant-numeric: tabular-nums; }
-
-/* 趋势资金：四个分项单独占一行（跨三列），避免挤进 86px 的窄列 */
+/* 趋势资金（2026-12-14 六家前五汇总）：三列 —— 品种 / 六家合计 / 上榜家数；
+   券商名单、四个分项、多空并存提示各占整行（跨三列），不挤 86px 的净额列 */
+.trendmoney-block .sector-item { grid-template-columns: minmax(0, 1fr) 86px 116px; gap: 10px; row-gap: 1px; padding: 7px 0; }
+.trendmoney-block .tm-hits { text-align: right; }
+.trendmoney-block .tm-hits small { display: block; font-size: 10px; color: var(--muted); }
+.trendmoney-block .tm-hits strong { font-size: 11px; font-variant-numeric: tabular-nums; }
+.trendmoney-block .tm-names { grid-column: 1 / -1; font-size: 10px; line-height: 1.6; color: var(--charcoal); }
 .trendmoney-block .tm-ratio {
   grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px;
   margin-top: 1px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
-.trendmoney-block .sector-item { row-gap: 1px; padding: 7px 0; }
-
-/* 趋势资金观察组（2026-12-14）：高盛 / 国泰君安 / 中财 —— 只旁证方向，
-   与四要素同占整行，避免再开一列把 86px 的净额列挤扁 */
-.trendmoney-block .tm-watch {
-  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px;
-  font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
-}
-.trendmoney-block .tm-watch em { font-style: normal; margin-left: auto; }
-.trendmoney-block .tm-watch.is-align em { color: var(--up); }
-.trendmoney-block .tm-watch.is-oppose em { color: var(--down); }
+.trendmoney-block .tm-conflict { grid-column: 1 / -1; font-size: 10px; line-height: 1.6; color: var(--neutral); }
 
 /* 金属板块观察（2026-12-07） */
 .metals-core { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }

@@ -1281,17 +1281,19 @@ def build_big_money_trend(history: list[dict]) -> dict[str, object]:
     }
 
 
-# 趋势资金（2026-11-27 用户定）：海通、东证、永安三家以资金切换灵活、
-# 趋势跟随见长，单独汇成一个指标，看它们是否在**同一品种上同向加仓**。
-TREND_MONEY_BROKERS = ("海通", "东证", "永安")
-# 观察组（2026-12-14 用户定）：高盛、国泰君安、中财同板块并列展示，但**不进判据**。
-# 理由是覆盖度不对等：中财当日仅 10 个品种上榜、高盛 31、国泰君安 56，
-# 若并入「共同方向」门槛，交集会把列表压到个位数，等于把原有信号删掉。
-# 因此它们只提供方向旁证：核心三家同向时，看这三家是跟、是反，还是没上榜。
-TREND_MONEY_WATCH = ("高盛", "国泰君安", "中财")
-# 2026-11-27 用户改为 1 / 3 / 5 日：三家偏短线切换，10 日窗口把节奏抹平了。
-# W=1 时「≥W−1 天有数据」退化为只看当日，符合"当天三家一起动"的本意。
+# 趋势资金（2026-11-27 定三家，2026-12-14 用户扩容为六家）。
+# 六家：海通 / 东证 / 永安（趋势跟随见长）+ 高盛 / 国泰君安 / 中财（2026-12-14 并入）。
+#
+# 口径（2026-12-14 用户改，取代原「三家同日同向才算共振」）：
+#   **不再要求六家同时同向**——覆盖度差一个量级（中财当日仅 10 个品种、高盛 31、
+#   国泰君安 56），六家交集只剩 3 个品种，等于把信号删掉。
+#   改为「每家各自取窗口内净多前 5 / 净空前 5，六家汇总后按品种去重」：
+#   同一品种被越多机构列进同侧前五，说明越多钱在同一方向上动了它——
+#   强度由「上榜家数」表达，而不是靠六家全同向这种几乎不会发生的条件。
+TREND_MONEY_BROKERS = ("海通", "东证", "永安", "高盛", "国泰君安", "中财")
+# 2026-11-27 用户改为 1 / 3 / 5 日：这几家偏短线切换，10 日窗口把节奏抹平了。
 TREND_MONEY_WINDOWS = (1, 3, 5)
+TREND_MONEY_TOP_N = 5
 
 
 def trend_money_driver(total: float, parts: dict[str, float]) -> str:
@@ -1325,7 +1327,7 @@ def _broker_flows(report_date: str) -> dict[str, dict[str, dict[str, float]]]:
     flows: dict[str, dict[str, dict[str, float]]] = {}
     for row in load_position_rows(report_date):
         broker = str(row.get("broker") or "")
-        for key in TREND_MONEY_BROKERS + TREND_MONEY_WATCH:
+        for key in TREND_MONEY_BROKERS:
             if key in broker:
                 flows.setdefault(str(row["symbol"]), {})[key] = {
                     "net": number(row.get("flow_score")),
@@ -1351,118 +1353,101 @@ def _seat_dates(report_date: str, count: int) -> list[str]:
     return sorted(seen)[-count:]
 
 
-def trend_money_watch_align(total: float, watch: dict[str, float | None]) -> str:
-    """观察组与核心组的方向关系（只做旁证，不改判据）。
-
-    缺席仍按缺失处理：没上榜就是 None，不写 0；不全时只报「n/3 在榜」，
-    不拿剩下两家去猜方向——两家同向、第三家未知，不等于三家同向。
-    """
-    present = [value for value in watch.values() if value is not None]
-    if len(present) < len(watch):
-        return f"观察组 {len(present)}/{len(watch)} 在榜"
-    signs = {value > 0 for value in present if value}
-    if not signs:
-        return "观察组持平"
-    if len(signs) != 1:
-        return "观察组相左"
-    return "观察组同向" if (total > 0) == next(iter(signs)) else "观察组反向"
-
-
 def build_trend_money(report_date: str, instruments: list[dict]) -> dict[str, object]:
-    """三家共同加多/加空，另附观察三家的方向旁证。
+    """六家各自取净多 / 净空前五 → 汇总去重。
 
-    口径与已知限制：
-    - 交易所只公布**前 20 名会员**，某家没上榜 ≠ 零持仓，因此「缺席」按缺失处理，
-      绝不当作 0 参与加总（否则会把"没数据"读成"没动作"）。
-    - 共同方向要求：最新交易日三家都在榜，且窗口内每家至少 W-1 天有数据，
-      且三家累计净增减同号。不满足的进 partial，标注缺口天数。
-    - 观察组三家（高盛 / 国泰君安 / 中财）只旁证方向，**不参与**判据与合计：
-      三家覆盖度差一个量级（中财当日 10 个品种、高盛 31、国泰君安 56），
-      并入门槛会把列表压成个位数（2026-12-14 用户定「纳入观察」而非「纳入判据」）。
-    - 单位是手；金额另给估算（手数 × 每手保证金），但与行情合约可能不同月。
+    口径（2026-12-14 用户定，取代「三家同日同向才算共振」）：
+    - 每家在自己的窗口净额排名里各取前 5（净多榜 / 净空榜），六家合并后按品种去重。
+      同一品种被几家列进同一侧前五 = 几家在同一个方向上动了它，强度看「上榜家数」，
+      不再要求六家同时同向。
+    - 不做六家同向门槛的原因：覆盖度差一个量级（中财当日 10 个品种、高盛 31、
+      国泰君安 56），六家交集只剩 3 个品种，门槛等于删掉信号。
+    - 交易所只公布**前 20 名会员**，某家没上榜 ≠ 零持仓：缺席不写 0，
+      只按实际在榜天数累加（否则会把"没数据"读成"没动作"）。
+    - 同一品种若被某家列净多、又被另一家列净空，只出现一次：按六家合计净额归侧，
+      并标 `conflict` 与反侧家数，避免同一品种在两个榜上各说一次。
+    - 单位是手；`amount` 是手数 × 每手保证金的估算，与行情合约可能不同月。
     """
     step = max(TREND_MONEY_WINDOWS)
     dates = _seat_dates(report_date, step)
     if not dates:
-        return {"asOf": "", "brokers": list(TREND_MONEY_BROKERS),
-                "watchBrokers": list(TREND_MONEY_WATCH), "windows": {}}
+        return {"asOf": "", "brokers": list(TREND_MONEY_BROKERS), "windows": {}}
     per_date = {date: _broker_flows(date) for date in dates}
     meta = {str(item["symbol"]): item for item in instruments}
-    latest = per_date[dates[-1]]
 
     windows: dict[str, object] = {}
+    ranked_symbols = 0
     for window in TREND_MONEY_WINDOWS:
         span = dates[-window:]
-        inflow: list[dict] = []
-        outflow: list[dict] = []
-        partial: list[dict] = []
-        for symbol, flows in latest.items():
-            if any(key not in flows for key in TREND_MONEY_BROKERS):
-                continue                      # 最新日核心组就不全，不参与"共同"
-            totals: dict[str, float] = {}
-            present: dict[str, int] = {}
-            parts = {"addLong": 0.0, "reduceLong": 0.0, "addShort": 0.0, "reduceShort": 0.0}
-            for key in TREND_MONEY_BROKERS:
-                entries = [per_date[date].get(symbol, {}).get(key) for date in span]
-                present[key] = sum(1 for entry in entries if entry is not None)
-                totals[key] = sum(entry["net"] for entry in entries if entry is not None)
-                for field in parts:
-                    parts[field] += sum(entry[field] for entry in entries if entry is not None)
-            total = sum(totals.values())
-            if not total:
-                continue
-            watch: dict[str, float | None] = {}
-            for key in TREND_MONEY_WATCH:
-                entries = [per_date[date].get(symbol, {}).get(key) for date in span]
-                # 整个窗口都没上榜 → None（缺失），有上榜则按实际天数求和，不补 0
-                watch[key] = round(sum(entry["net"] for entry in entries if entry is not None)) \
-                    if any(entry is not None for entry in entries) else None
+        aggregated: dict[str, dict[str, object]] = {}
+        for date in span:
+            for symbol, flows in per_date[date].items():
+                entry = aggregated.setdefault(symbol, {
+                    "brokers": {},
+                    "parts": {"addLong": 0.0, "reduceLong": 0.0,
+                              "addShort": 0.0, "reduceShort": 0.0},
+                })
+                for key in TREND_MONEY_BROKERS:
+                    flow = flows.get(key)
+                    if flow is None:
+                        continue                  # 当日没上榜 → 缺失，不补 0
+                    entry["brokers"][key] = entry["brokers"].get(key, 0.0) + flow["net"]
+                    for field in entry["parts"]:
+                        entry["parts"][field] += flow[field]
+        ranked_symbols = len(aggregated)
+
+        long_hits: dict[str, list[str]] = {}
+        short_hits: dict[str, list[str]] = {}
+        for key in TREND_MONEY_BROKERS:
+            ranked = sorted(
+                ((float(entry["brokers"][key]), symbol)
+                 for symbol, entry in aggregated.items() if key in entry["brokers"]),
+                key=lambda pair: (pair[0], pair[1]),
+                reverse=True,
+            )
+            for net, symbol in [pair for pair in ranked if pair[0] > 0][:TREND_MONEY_TOP_N]:
+                long_hits.setdefault(symbol, []).append(key)
+            for net, symbol in [pair for pair in ranked if pair[0] < 0][-TREND_MONEY_TOP_N:]:
+                short_hits.setdefault(symbol, []).append(key)
+
+        rows: list[dict] = []
+        for symbol in set(long_hits) | set(short_hits):
+            entry = aggregated[symbol]
+            longs = sorted(long_hits.get(symbol, []), key=TREND_MONEY_BROKERS.index)
+            shorts = sorted(short_hits.get(symbol, []), key=TREND_MONEY_BROKERS.index)
+            total = sum(entry["brokers"].values())
+            side_long = bool(longs) and (total > 0 or (total == 0 and len(longs) >= len(shorts)))
+            hits = longs if side_long else shorts
             item = meta.get(symbol) or {}
             margin = number((item.get("margin") or {}).get("perLot"))
-            row = {
+            parts = entry["parts"]
+            rows.append({
                 "symbol": symbol,
                 "variety": item.get("variety") or symbol,
                 "sector": item.get("sector") or "",
+                "side": "净多" if side_long else "净空",
+                "count": len(hits),
+                "brokers": hits,
+                "counterpart": shorts if side_long else longs,
+                "conflict": bool(longs) and bool(shorts),
                 "total": round(total),
                 "amount": round(total * margin / 1e8, 2) if margin else None,
-                "brokers": {key: round(totals[key]) for key in TREND_MONEY_BROKERS},
-                # 四个分项（三家 × 窗口合计）。只给净额会把「双边减仓」读成方向。
                 "parts": {field: round(value) for field, value in parts.items()},
                 "driver": trend_money_driver(total, parts),
-                "missing": {key: window - present[key] for key in TREND_MONEY_BROKERS if present[key] < window},
-                "watch": watch,
-                "watchAlign": trend_money_watch_align(total, watch),
-            }
-            signs = {value > 0 for value in totals.values() if value}
-            if len(signs) != 1 or len([v for v in totals.values() if v]) < 3:
-                partial.append(row)
-                continue
-            if any(present[key] < window - 1 for key in TREND_MONEY_BROKERS):
-                row["note"] = "窗口内上榜天数不足"
-                partial.append(row)
-                continue
-            (inflow if total > 0 else outflow).append(row)
-        key_fn = lambda entry: abs(float(entry["total"]))  # noqa: E731
+            })
+        rows.sort(key=lambda row: (row["count"], abs(row["total"])), reverse=True)
         windows[str(window)] = {
-            "inflow": sorted(inflow, key=key_fn, reverse=True),
-            "outflow": sorted(outflow, key=key_fn, reverse=True),
-            "partial": sorted(partial, key=key_fn, reverse=True)[:8],
+            "long": [row for row in rows if row["side"] == "净多"],
+            "short": [row for row in rows if row["side"] == "净空"],
         }
     return {
         "asOf": dates[-1],
         "brokers": list(TREND_MONEY_BROKERS),
-        "watchBrokers": list(TREND_MONEY_WATCH),
-        "coverage": {"latestAllThree": len(latest), "universe": len(instruments)},
-        "watchCoverage": {
-            "latestAllWatch": sum(
-                1 for flows in latest.values()
-                if all(key in flows for key in TREND_MONEY_WATCH)
-            ),
-            "universe": len(instruments),
-        },
-        "note": "三家最新日均上榜、且窗口内每家至少 W-1 天有数据、累计同号，才计为共同方向；"
-                "未上榜按缺失处理，不当 0。观察组（高盛 / 国泰君安 / 中财）只旁证方向，"
-                "不计入合计也不参与判定——三家覆盖度差一个量级，并入会把列表压成个位数。",
+        "topN": TREND_MONEY_TOP_N,
+        "coverage": {"rankedSymbols": ranked_symbols, "universe": len(instruments)},
+        "note": f"每家各自取窗口净额前 {TREND_MONEY_TOP_N}（净多 / 净空分别排），"
+                "六家汇总后按品种去重；同一品种只出现一次，合计按实际在榜天数累加，"
+                "未上榜按缺失处理、不补 0。上榜家数 = 有几家在同一个方向上动了它。",
         "windows": windows,
     }
 
