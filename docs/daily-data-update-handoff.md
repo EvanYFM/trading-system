@@ -506,3 +506,21 @@ npm init -y && npm i jsdom --registry=https://registry.npmmirror.com
 只看「有没有 ranking」会漏掉翻倍。
 
 **顺带影响**：`SPEC.md` 第 5 节该条已改写（不再把 BZ 列为预期豁免）；测试数 174 → 175。
+
+## BZ 再次列入 quote_only（2026-12-15）
+
+**触发**：2026-12-15 源端 BZ 会员持仓 `total=0`（同为大商所的 EB 当日 120 行正常；BZ 12-14 有 40 行、
+12-11～12-15 区间合计仅 80 行 = 12-11 与 12-14 两日），`make daily-wait` 19:31 判覆盖 55/56、
+大商所缺 BZ，且已过 18:30 截止不进轮询 → exit 1。BZ 行情正常（BZ2701，大商所）。
+
+**决定**：用户 2026-12-15 确认「BZ 先恢复 quote_only，明天再补发」。做法与 11-18 相同，
+把 BZ 写回 `config/seat_universe.yaml` 的 `quote_only_varieties`（行情保留、席位留空、门槛 56→55），
+`SEAT_BOARD_UNPUBLISHED` 保持空集（两集合不得重叠）；未写入 `fiona_seat_rankings` 排除集。
+
+**影响**：快照仍 58 品种 / 8 板块；BZ 无席位故不入 `institutional_resonance.csv`（保证金日报 55 行），
+由 quote_only 分支补位，sector 走 `SECTOR_OVERRIDES`、`brokerRanking` 空、`margin.perLot` 记 0。
+`make daily-wait` 门槛随之降到 55。
+
+**次日动作**：源端恢复后（与 11-19 相同）把 BZ 移出 `quote_only_varieties`、门槛回 56，
+并按需以 `REBUILD_SNAPSHOT=1 make dashboard REPORT_DATE=20261215` 重建当日快照补 BZ 席位，
+重建后须核对 BZ 席位与 `contract_rows.csv` 聚合 1:1（防重复计数）。
