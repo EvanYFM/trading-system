@@ -29,6 +29,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -73,8 +74,14 @@ THS_CSV_COLUMNS = [
     "close", "change_pct", "return_10d", "return_20d", "return_30d",
     "monthly_return", "volume", "turnover", "open_interest",
     "open_interest_change", "open_interest_change_pct", "capital_flow", "source",
-    "returns_rollover",
+    "returns_rollover", "returns_source",
 ]
+
+# 换月期区间涨幅替代：Fiona 无现成"加权合约"接口，用单品种全合约日线
+# 按前一日持仓量加权构造收益链（持仓量加权合约指数）。每次按品种查询最多
+# 返回 60 个交易日全合约，SERIES_LOOKBACK_DAYS=55 自然日一般 38-40 个交易日。
+WEIGHTED_SERIES_WORKERS = 5
+ROLLOVER_PERIOD_TOKENS = {"月度", "10d", "20d", "30d"}
 
 
 # ---------------------------------------------------------------- MCP
@@ -204,6 +211,128 @@ def build_returns(
     }
 
 
+def build_weighted_index(rows: list[dict]) -> list[tuple[str, float]]:
+    """单品种全合约日线 → 持仓量加权连续指数（前一日持仓量权重，日收益链）。
+
+    换月期区间涨幅替代口径（2026-12-16）：主力单合约跨月不可比时，改用该品种
+    全部挂牌合约的加权指数。每日加权收益 = Σ(前一日持仓量 × 当日收盘/前收 − 1)
+    ÷ Σ(前一日持仓量)，指数逐日复利；新上市合约无前一日行情，当日不计入，
+    次日起按持仓量纳入。仅在至少一个合约有可用权重时推进指数。
+    """
+    by_contract: dict[str, dict[str, tuple[float, float]]] = {}
+    dates: set[str] = set()
+    for row in rows:
+        contract = str(pick(row, "合约代码", "contract") or "").strip().upper()
+        day = re.sub(r"[^\d]", "", str(pick(row, "交易日期", "date") or ""))[:8]
+        close = to_float(pick(row, "收盘价", "close"))
+        oi = to_float(pick(row, "持仓量", "open_interest"))
+        if not contract or len(day) != 8 or close is None or close <= 0:
+            continue
+        by_contract.setdefault(contract, {})[day] = (
+            close, oi if oi is not None and oi > 0 else 0.0)
+        dates.add(day)
+    if not dates:
+        return []
+    ordered = sorted(dates)
+    index = 100.0
+    series = [(ordered[0], index)]
+    for pos in range(1, len(ordered)):
+        day, prev_day = ordered[pos], ordered[pos - 1]
+        weight_sum = 0.0
+        ret_sum = 0.0
+        for bars in by_contract.values():
+            if day not in bars or prev_day not in bars:
+                continue
+            close, _ = bars[day]
+            prev_close, prev_oi = bars[prev_day]
+            if prev_close <= 0 or prev_oi <= 0:
+                continue
+            weight_sum += prev_oi
+            ret_sum += prev_oi * (close / prev_close - 1)
+        if weight_sum > 0:
+            index *= 1 + ret_sum / weight_sum
+        series.append((day, index))
+    return series
+
+
+def build_weighted_returns(rows: list[dict], report_day: str) -> dict[str, float | None] | None:
+    """加权合约指数的 10/20/30 日与当月涨幅；末日不是报告日或序列为空时返回 None。"""
+    series = build_weighted_index(rows)
+    if not series or series[-1][0] != report_day:
+        return None
+    last_day, last_value = series[-1]
+
+    def pct_over(bars: int) -> float | None:
+        if len(series) <= bars or not series[-1 - bars][1]:
+            return None
+        return round((last_value / series[-1 - bars][1] - 1) * 100, 2)
+
+    month_row = next(((d, v) for d, v in series if d.startswith(last_day[:6])), None)
+    monthly = (
+        round((last_value / month_row[1] - 1) * 100, 2)
+        if month_row and month_row[1] else None
+    )
+    return {
+        "return_10d": pct_over(10),
+        "return_20d": pct_over(20),
+        "return_30d": pct_over(30),
+        "monthly_return": monthly,
+    }
+
+
+def fetch_all_contract_rows(symbol: str, start: str, end: str) -> tuple[list[dict] | None, str | None]:
+    """按品种抓全合约日线；行数超后端上限（400/无 structuredContent）时按日期对半拆分重试。
+
+    SC/BU 等挂牌合约多的品种，40 个交易日全合约超过接口单次行数上限（约 500 行），
+    直接查询会被后端拒绝；拆成两段后各段均在上限内，合并后覆盖完整窗口。
+    """
+    try:
+        block = mcp_call("get_futures_timeseries_quotes", {
+            "start_date": start, "end_date": end,
+            "symbol": symbol, "frequency": "1d",
+        })
+        return rows_as_dicts(block), None
+    except RuntimeError as exc:
+        message = str(exc)
+        if "structuredContent" not in message or start >= end:
+            return None, message[:120]
+        begin = datetime.strptime(start, "%Y%m%d")
+        finish = datetime.strptime(end, "%Y%m%d")
+        if (finish - begin).days < 1:
+            return None, message[:120]
+        middle = begin + (finish - begin) // 2
+        next_begin = middle + timedelta(days=1)
+        left, error = fetch_all_contract_rows(symbol, start, middle.strftime("%Y%m%d"))
+        if error:
+            return None, error
+        right, error = fetch_all_contract_rows(symbol, next_begin.strftime("%Y%m%d"), end)
+        if error:
+            return None, error
+        merged = {(str(pick(r, "合约代码", "contract") or ""), str(pick(r, "交易日期", "date") or "")): r
+                  for r in (left or []) + (right or [])}
+        return list(merged.values()), None
+
+
+def fetch_weighted_returns(
+    symbols: list[str], start: str, end: str,
+) -> dict[str, list[dict]]:
+    """并发抓取换月期品种的全合约日线；失败品种不进结果（保留原换月置空）。"""
+    results: dict[str, list[dict]] = {}
+    if not symbols:
+        return results
+
+    def worker(symbol: str) -> tuple[str, list[dict] | None, str | None]:
+        return (symbol, *fetch_all_contract_rows(symbol, start, end))
+
+    with ThreadPoolExecutor(max_workers=min(WEIGHTED_SERIES_WORKERS, len(symbols))) as pool:
+        for symbol, rows, error in pool.map(worker, symbols):
+            if error:
+                print(f"  [warn] {symbol}: 加权合约序列获取失败，换月期保留置空: {error}")
+                continue
+            results[symbol] = rows or []
+    return results
+
+
 def fetch_series(symbols: list[str], start: str, end: str) -> tuple[
     dict[str, list[tuple[str, float]]], dict[str, list[float]],
     dict[tuple[str, str], dict],
@@ -302,6 +431,8 @@ def main() -> None:
 
     quote_rows: list[dict] = []
     ths_rows: list[dict] = []
+    ths_rows_by_symbol: dict[str, dict] = {}
+    weighted_candidates: dict[str, str] = {}
     for symbol, item in universe:
         if series_fallback:
             srow = day_rows.get((symbol, RUN_DATE))
@@ -391,6 +522,11 @@ def main() -> None:
                 "monthly_return": None,
                 "returns_rollover": f"快照 {contract} 与序列 {series_contract_today} 不同合约",
             }
+        rollover_periods = [
+            token for token in str(returns["returns_rollover"]).split(",")
+            if token in ROLLOVER_PERIOD_TOKENS
+        ]
+        returns_source = "" if returns["returns_rollover"] else "dominant_contract"
         oi_change = None
         values = oi_series.get(symbol) or []
         if len(values) >= 2:
@@ -410,6 +546,7 @@ def main() -> None:
             "return_10d": returns["return_10d"], "return_20d": returns["return_20d"],
             "return_30d": returns["return_30d"], "monthly_return": returns["monthly_return"],
             "returns_rollover": returns["returns_rollover"],
+            "returns_source": returns_source,
             "volume": volume, "turnover": turnover,
             "open_interest": open_interest,
             "open_interest_change": oi_change,
@@ -418,6 +555,27 @@ def main() -> None:
             "capital_flow": "",
             "source": ths_source,
         })
+        ths_rows_by_symbol[symbol] = ths_rows[-1]
+        if rollover_periods:
+            weighted_candidates[symbol] = returns["returns_rollover"]
+
+    # 换月期区间涨幅替代（2026-12-16 用户定）：任一窗口起点与今日不同合约的品种，
+    # 全行区间涨幅暂用持仓量加权合约指数；待真实主力合约历史足够（各窗口同合约）后
+    # build_returns 自然不再产生 returns_rollover，自动切回单一合约口径。
+    if weighted_candidates:
+        weighted_inputs = fetch_weighted_returns(
+            list(weighted_candidates), workdays_back(RUN_DATE, SERIES_LOOKBACK_DAYS), RUN_DATE)
+        filled = 0
+        for symbol in weighted_candidates:
+            raw_rows = weighted_inputs.get(symbol)
+            weighted = build_weighted_returns(raw_rows, RUN_DATE) if raw_rows else None
+            if not weighted or not any(value is not None for value in weighted.values()):
+                print(f"  [warn] {symbol}: 加权合约指数不可用，保留换月置空")
+                continue
+            ths_rows_by_symbol[symbol].update(weighted)
+            ths_rows_by_symbol[symbol]["returns_source"] = "weighted_contract"
+            filled += 1
+        print(f"[info] {len(weighted_candidates)} 个品种换月期区间涨幅改用持仓量加权合约指数，成功 {filled}")
 
     if not quote_rows:
         print("[error] 未产出任何行情行")

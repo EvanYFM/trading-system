@@ -5,7 +5,13 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from fetch_fiona_market_quotes import fetch_series, pick
+from fetch_fiona_market_quotes import (
+    build_weighted_index,
+    build_weighted_returns,
+    fetch_all_contract_rows,
+    fetch_series,
+    pick,
+)
 
 CHINESE_COLUMNS = ["品种代码", "交易日期", "收盘价", "持仓量"]
 ENGLISH_COLUMNS = ["underlying_symbol", "date", "close", "open_interest"]
@@ -71,6 +77,91 @@ class FetchSeriesSchemaTests(unittest.TestCase):
         self.assertEqual(closes, {})
         self.assertEqual(ois, {})
         self.assertEqual(day_rows, {})
+
+
+class WeightedContractReturnTests(unittest.TestCase):
+    """换月期区间涨幅替代：持仓量加权合约指数不得受跨月价差污染。"""
+
+    @staticmethod
+    def _row(contract, day, close, oi):
+        return {"合约代码": contract, "交易日期": day, "收盘价": close, "持仓量": oi}
+
+    def test_rollover_price_jump_does_not_create_return(self):
+        """旧主力 100、新主力 200 接替，若合约各自横盘，加权指数收益应为 0。"""
+        days = [f"202611{d:02d}" for d in range(1, 32)]
+        rows = [self._row("A2701", d, 100.0, 1000.0) for d in days[:16]]
+        rows += [self._row("A2705", d, 200.0, 500.0) for d in days[10:]]
+        result = build_weighted_returns(rows, days[-1])
+        self.assertIsNotNone(result)
+        for key in ("return_10d", "return_20d", "return_30d", "monthly_return"):
+            self.assertEqual(result[key], 0.0, key)
+
+    def test_weighted_by_prior_day_open_interest(self):
+        """前一日持仓 300:100，两个合约分别 +10% / −10% → 加权 +5%。"""
+        rows = [
+            self._row("A2701", "20261102", 100.0, 300.0),
+            self._row("B2701", "20261102", 100.0, 100.0),
+            self._row("A2701", "20261103", 110.0, 300.0),
+            self._row("B2701", "20261103", 90.0, 100.0),
+        ]
+        series = build_weighted_index(rows)
+        self.assertEqual([day for day, _ in series], ["20261102", "20261103"])
+        self.assertAlmostEqual(series[-1][1], 105.0, places=6)
+
+    def test_new_contract_without_prior_row_not_counted(self):
+        """新上市合约当日无前一日行情，不参与当日加权，次日才纳入。"""
+        rows = [
+            self._row("A2701", "20261102", 100.0, 1000.0),
+            self._row("A2701", "20261103", 100.0, 1000.0),
+            self._row("B2705", "20261103", 999.0, 100000.0),
+        ]
+        series = build_weighted_index(rows)
+        self.assertAlmostEqual(series[-1][1], 100.0, places=6)
+
+    def test_missing_history_or_stale_report_day_returns_none(self):
+        rows = [self._row("A2701", f"202611{d:02d}", 100.0, 1000.0) for d in range(1, 13)]
+        result = build_weighted_returns(rows, "20261112")
+        self.assertIsNotNone(result["return_10d"])
+        self.assertIsNone(result["return_30d"])
+        self.assertIsNone(build_weighted_returns(rows, "20261113"))
+        self.assertIsNone(build_weighted_returns([], "20261112"))
+
+
+class FetchAllContractRowsSplitTests(unittest.TestCase):
+    """全合约按品种查询超行数上限（SC/BU）时应按日期对半拆分合并，而不是整品种失败。"""
+
+    def test_splits_range_when_first_call_rejected(self):
+        columns = ["合约代码", "交易日期", "收盘价", "持仓量"]
+        calls = []
+
+        def fake_mcp_call(tool, args):
+            calls.append((args["start_date"], args["end_date"]))
+            if len(calls) == 1:
+                raise RuntimeError("get_futures_timeseries_quotes 缺少 structuredContent")
+            day = args["start_date"]
+            return block(columns, [[f"A2701", day, 100.0, 1000.0]])
+
+        with mock.patch("fetch_fiona_market_quotes.mcp_call", side_effect=fake_mcp_call):
+            rows, error = fetch_all_contract_rows("SC", "20261101", "20261110")
+
+        self.assertIsNone(error)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({r["交易日期"] for r in rows}, {"20261101", "20261106"})
+
+    def test_non_capacity_error_not_split(self):
+        calls = []
+
+        def fake_mcp_call(tool, args):
+            calls.append(args)
+            raise RuntimeError("get_futures_timeseries_quotes 调用失败: timeout")
+
+        with mock.patch("fetch_fiona_market_quotes.mcp_call", side_effect=fake_mcp_call):
+            rows, error = fetch_all_contract_rows("SC", "20261101", "20261110")
+
+        self.assertIsNone(rows)
+        self.assertIn("timeout", error)
+        self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

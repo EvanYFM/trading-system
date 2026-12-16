@@ -321,8 +321,10 @@ def ths_market_index(rows: list[dict[str, str]], report_date: str) -> dict[tuple
                     optional_number(row.get("open_interest")),
                     optional_number(row.get("open_interest_change")),
                 ),
-                # 换月感知：非空表示这些周期的起点与今日不是同一合约，收益已置空
+                # 换月感知：非空表示这些周期的起点与今日不是同一合约；
+                # returnsSource=weighted_contract 表示该行区间涨幅已改用持仓量加权合约指数
                 "returnsRollover": (row.get("returns_rollover") or "").strip(),
+                "returnsSource": (row.get("returns_source") or "").strip(),
                 "return10d": optional_number(row.get("return_10d")),
                 "return20d": optional_number(row.get("return_20d")),
                 "return30d": optional_number(row.get("return_30d")),

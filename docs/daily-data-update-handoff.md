@@ -280,6 +280,22 @@ tdx 时期修复的两个 bug 依然有效：① 交割月判定用 (年,月) �
 - **主力合约口径差异**：同花顺用 rb2701 / lc2701，Fiona 活跃合约用 RB2610 / LC2611 →
   属口径选择差异，非数据错误
 
+### 换月期区间涨幅：持仓量加权合约替代（2026-12-16 用户定）
+- **触发条件**：`build_returns()` 的 `returns_rollover` 含 `月度/10d/20d/30d` 任一窗口
+  （起点与今日主力不同合约）。这类品种整行 4 个区间涨幅改用**该品种全部挂牌合约的
+  持仓量加权连续指数**（前一日持仓量权重、同合约收盘日收益链复利），并置
+  `returns_source=weighted_contract`；窗口受阻期仍记录在 `returns_rollover` 供提示。
+- **自动切回**：待真实主力合约历史覆盖全部窗口（`returns_rollover` 为空）后，
+  `build_returns()` 自然输出单合约口径，`returns_source=dominant_contract`，无需人工干预。
+- **数据获取**：Fiona 无现成"加权合约"接口，调用 `get_futures_timeseries_quotes` 按品种
+  （`symbol`，窗口 55 自然日）一次取回全合约日线；只对受换月影响的品种并发抓取
+  （5 并发，约 10-20s/品种）。SC/BU 等挂牌合约多的品种单次行数超后台上限会被拒
+  （无 structuredContent），`fetch_all_contract_rows()` 自动按日期对半拆分合并。
+- **降级**：加权接口失败或样本不足时该品种保持原换月置空（不阻塞发布）；
+  快照 `marketFlow.returnsSource="weighted_contract"` 时前端提示「换月期 · 加权合约替代」。
+- **测试**：`tests/test_fetch_fiona_market_quotes.py::WeightedContractReturnTests`
+  锁死跨月价差不产生收益、前日持仓权重、新合约次日纳入、历史不足返回 None。
+
 ## 股指板块取消（2026-09-22 用户决定 C 方案："我现在日常不需要跟踪股指情况，可以在网站取消这个板块了"）
 
 ### 决策路径
