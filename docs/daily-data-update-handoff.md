@@ -537,9 +537,9 @@ npm init -y && npm i jsdom --registry=https://registry.npmmirror.com
 由 quote_only 分支补位，sector 走 `SECTOR_OVERRIDES`、`brokerRanking` 空、`margin.perLot` 记 0。
 `make daily-wait` 门槛随之降到 55。
 
-**次日动作**：源端恢复后（与 11-19 相同）把 BZ 移出 `quote_only_varieties`、门槛回 56，
-并按需以 `REBUILD_SNAPSHOT=1 make dashboard REPORT_DATE=20261215` 重建当日快照补 BZ 席位，
-重建后须核对 BZ 席位与 `contract_rows.csv` 聚合 1:1（防重复计数）。
+**次日动作**：源端恢复后（与 11-19 相同）把 BZ 移出 `quote_only_varieties`、门槛回 56；
+**小马 2026-12-20 定：缺 BZ 席位的快照（12-15 起）不提前重建，等源端恢复后再统一处理**。
+届时重建须核对 BZ 席位与 `contract_rows.csv` 聚合 1:1（防重复计数）。
 
 ## CM（瓦楞原纸）列入两条链路排除（2026-12-18 上市 / 2026-12-20 决定）
 
