@@ -74,6 +74,17 @@ class SeatUniverseSyncTests(unittest.TestCase):
         for pipeline in ("fiona_market_quotes", "fiona_seat_rankings"):
             self.assertIn("LI", ts_config.excluded_symbols(pipeline))
 
+    def test_cm_excluded_from_both_futures_pipelines(self):
+        """2026-12-20 用户确认「按 SO/LI 先例，CM 列入排除集」（选 1）。
+
+        CM（瓦楞原纸，2026-12-18 上市首日）当日行情宇宙 58→59，源端会员持仓 total=0
+        （同所 RB 180 行正常，非整所延迟）、无板块映射（归「其他商品」被过滤，快照仍 58），
+        席位门槛被抬到 56 而覆盖 55 → daily-wait 卡 55/56。与 SO/LI 同属「不进本站宇宙」，
+        改回前必须先拿到用户确认。
+        """
+        for pipeline in ("fiona_market_quotes", "fiona_seat_rankings"):
+            self.assertIn("CM", ts_config.excluded_symbols(pipeline))
+
     def test_yaml_mentions_single_source_rule(self):
         self.assertIn("唯一权威源", README_TEXT)
 

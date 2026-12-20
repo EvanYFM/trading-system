@@ -540,3 +540,19 @@ npm init -y && npm i jsdom --registry=https://registry.npmmirror.com
 **次日动作**：源端恢复后（与 11-19 相同）把 BZ 移出 `quote_only_varieties`、门槛回 56，
 并按需以 `REBUILD_SNAPSHOT=1 make dashboard REPORT_DATE=20261215` 重建当日快照补 BZ 席位，
 重建后须核对 BZ 席位与 `contract_rows.csv` 聚合 1:1（防重复计数）。
+
+## CM（瓦楞原纸）列入两条链路排除（2026-12-18 上市 / 2026-12-20 决定）
+
+**触发**：2026-12-18（周五）行情宇宙 58 → 59，新增 CM（瓦楞原纸，上期所 CM2705，当日首日上市）。
+`get_futures_member_positions(CM, 20261218)` total=0（同所 RB 180 行正常，非整所延迟）；CM 无
+`sector_overrides`、亦不在 `institutional_resonance.csv`，会归「其他商品」被过滤、快照宇宙仍 58。
+但 `wait_seat_publication.expected_symbols()` 按当日行情宇宙扣减 → 应有 56、覆盖 55，
+`make daily-wait` 19:33 判覆盖 55/56、上期所+能源缺 1 个 (CM) → exit 1，当日按规则未构建、未发布。
+
+**决定**：用户 2026-12-20 选 1「按 SO/LI 先例，CM 列入排除集」。在 `config/seat_universe.yaml`
+的 `fiona_market_quotes` 与 `fiona_seat_rankings` 各加 CM（`research_dashboard` 不动，与 SO/LI 一致），
+并加冻结测试 `tests/test_spec_sync.py::test_cm_excluded_from_both_futures_pipelines`（测试 387 → 388）。
+
+**后续**：重跑 `make quotes`（58 品种，快照 90 品种留档）、`make daily-wait` 覆盖 55/55、构建链全绿，
+发布 `20261218` 快照。此时 BZ 仍处 quote_only（12-15 起源端连续 total=0），门槛 55/55；
+BZ 恢复后按 BZ 小节移出并将门槛回 56，届时 CM 已排除不影响该数。
