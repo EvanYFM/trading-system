@@ -556,3 +556,18 @@ npm init -y && npm i jsdom --registry=https://registry.npmmirror.com
 **后续**：重跑 `make quotes`（58 品种，快照 90 品种留档）、`make daily-wait` 覆盖 55/55、构建链全绿，
 发布 `20261218` 快照。此时 BZ 仍处 quote_only（12-15 起源端连续 total=0），门槛 55/55；
 BZ 恢复后按 BZ 小节移出并将门槛回 56，届时 CM 已排除不影响该数。
+
+## BZ 席位恢复并移出 quote_only（2026-12-21）
+
+**触发**：2026-12-21 19:33 `make daily-wait` 判「覆盖 56/55｜无缺失」，源端
+`get_futures_member_positions(BZ, 20261221)` total=40，`fiona_main_position_rows_20261221.csv` 含 BZ 28 行
+（BZ2702，56 品种 / 1511 行）→ 按 12-15 约定「源端恢复后移出、门槛回 56」执行。
+
+**改动**：`config/seat_universe.yaml` 的 `quote_only_varieties` 删除 BZ（仅剩 SC/EC），
+`SEAT_BOARD_UNPUBLISHED` 维持空集（防席位翻倍）；`expected_symbols()` 回复 56。
+
+**历史缺口不可回补**：12-15～12-18 查询 BZ 席位仍 `total=0`（源端未留存历史），
+对应 12-15～12-18 快照维持 quote_only 口径（BZ 无席位、perLot 0、保证金日报 55 行），不重建。
+
+**当日结果**：快照 122 期，58 品种 / 8 板块，席位 56/58（SC/EC），保证金日报 56 行零泄漏，
+BZ 席位 5/5、perLot 49045.5；三重共振 8 条（多 NI/PB/SF，空 NR/MA/BR/SR/SP）。
