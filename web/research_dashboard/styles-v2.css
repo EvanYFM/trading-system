@@ -1095,15 +1095,13 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
   .header-meta { width: auto; margin-left: auto; flex-wrap: nowrap; }
   .data-health { gap: 2px 12px; margin-top: 6px; font-size: 10px; }
   .hero { margin-top: 12px; }
-  .hero-head { padding: 12px 0 10px; }
+  .hero-head { padding: 4px 0 10px; }
   .hero-sentence { font-size: 21px; }
-  .hero-readings { grid-template-columns: minmax(0, 1fr); }
-  .hero-reading { padding: 10px 0 11px; border-left: 0; border-top: 1px solid var(--line); }
-  .hero-reading:first-child { border-top: 0; }
+  .hero-reading { padding: 12px 12px 13px; }
+  .hero-reading:first-child { padding-left: 0; }
   .hero-reading-value { font-size: 19px; }
   .hero-focus { padding: 12px 13px 13px; }
   .hero-focus-head strong { font-size: 18px; }
-  .hero-focus-quote { margin-left: 0; }
   .hero-secondary { flex-direction: column; gap: 2px; }
   .hero-secondary span { white-space: normal; }
   .summary-strip { display: flex; gap: 1px; overflow-x: auto; scroll-snap-type: x proximity; }
@@ -1165,6 +1163,14 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
   .instrument-table th:nth-child(3), .instrument-table td:nth-child(3) { width: 120px; min-width: 0; }
   .instrument-table td:nth-child(3) .tag { display: inline-block; white-space: normal; line-height: 1.5; }
   .large-spark { height: auto; aspect-ratio: 360 / 220; }
+}
+
+/* 小屏（≤640）：三组读数改为纵向堆叠，避免每列只剩一个词 */
+@media (max-width: 640px) {
+  .hero-readings { grid-template-columns: minmax(0, 1fr); }
+  .hero-reading { padding: 10px 0 11px; border-left: 0; border-top: 1px solid var(--line); }
+  .hero-reading:first-child { border-top: 0; padding-top: 12px; }
+  .hero-reading-value { font-size: 20px; }
 }
 
 /* 小屏导航横向滚动，始终保持单行紧凑页头 */
