@@ -62,16 +62,33 @@
         </div>
       </div>
       <nav class="site-nav" aria-label="主导航">
-        <button class="nav-item is-active" data-view="overview">总览</button>
-        <button class="nav-item" data-view="detail">品种详情</button>
-        <button class="nav-item" data-view="instruments">品种全景</button>
-        <button class="nav-item" data-view="cta">CTA 评分</button>
-        <button class="nav-item" data-view="metals">金属板块</button>
-        <button class="nav-item" data-view="decisions">交易日志</button>
-        <button class="nav-item" data-view="history">历史回看</button>
-        <button class="nav-item" data-view="ashare">A股仪表盘</button>
-        <button class="nav-item" data-view="usmarket">美股美债</button>
-        <button class="nav-item" data-view="macro">观澜</button>
+        <!-- P2（2026-12-22）：10 个入口分三段（投研 / 复盘 / 站点），始终可见不折叠；
+             小屏隐藏段标签、保留分隔线，仍可横向滑动 -->
+        <div class="nav-group" role="group" aria-label="投研">
+          <span class="nav-group-label">投研</span>
+          <div class="nav-group-items">
+            <button class="nav-item is-active" data-view="overview">总览</button>
+            <button class="nav-item" data-view="detail">品种详情</button>
+            <button class="nav-item" data-view="instruments">品种全景</button>
+            <button class="nav-item" data-view="cta">CTA 评分</button>
+            <button class="nav-item" data-view="metals">金属板块</button>
+          </div>
+        </div>
+        <div class="nav-group" role="group" aria-label="复盘">
+          <span class="nav-group-label">复盘</span>
+          <div class="nav-group-items">
+            <button class="nav-item" data-view="decisions">交易日志</button>
+            <button class="nav-item" data-view="history">历史回看</button>
+          </div>
+        </div>
+        <div class="nav-group" role="group" aria-label="站点">
+          <span class="nav-group-label">站点</span>
+          <div class="nav-group-items">
+            <button class="nav-item" data-view="ashare">A股仪表盘</button>
+            <button class="nav-item" data-view="usmarket">美股美债</button>
+            <button class="nav-item" data-view="macro">观澜</button>
+          </div>
+        </div>
         <button class="taiji" id="themeBtn" type="button" aria-label="日夜切换">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle class="t-ring" cx="12" cy="12" r="9.5"/>
@@ -88,7 +105,7 @@
       <header class="workspace-header">
         <div class="header-main">
           <div>
-            <div class="eyebrow">POSITIONING · MARGIN FLOW · TREND · RISK</div>
+            <div class="eyebrow">期货 · 盘后全景</div>
             <h1>投研全景</h1>
           </div>
           <div class="header-meta">

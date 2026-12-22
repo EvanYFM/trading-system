@@ -104,7 +104,17 @@ h1, h2, h3 { font-family: var(--serif); }
 .brand-text { min-width: 0; }
 .brand-name { display: block; font: 600 14px/1.3 var(--serif); letter-spacing: .12em; white-space: nowrap; }
 .brand-sub { display: block; font: 400 9px/1.4 var(--sans); color: var(--gray); letter-spacing: .28em; white-space: nowrap; }
-.site-nav { display: flex; align-items: center; gap: clamp(12px, 1.8vw, 26px); flex-shrink: 0; }
+/* P2（2026-12-22）：10 个入口分三段（投研 / 复盘 / 站点），段间细线分隔，始终可见不折叠 */
+.site-nav { display: flex; align-items: center; gap: clamp(8px, 1.1vw, 16px); flex-shrink: 0; }
+.nav-group {
+  display: flex; align-items: center; gap: clamp(7px, 0.9vw, 12px);
+  padding-left: clamp(8px, 1.1vw, 16px);
+  border-left: 1px solid var(--line);
+  min-width: 0;
+}
+.nav-group:first-child { border-left: 0; padding-left: 0; }
+.nav-group-label { color: var(--gray); font: 600 9px/1 var(--sans); letter-spacing: .2em; white-space: nowrap; flex: 0 0 auto; }
+.nav-group-items { display: flex; align-items: center; gap: clamp(10px, 1.35vw, 20px); }
 .nav-item {
   position: relative;
   flex: 0 0 auto;
@@ -1080,12 +1090,24 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
   .cta-detail { max-height: none; overflow: visible; }
   .history-panel { grid-template-columns: minmax(0, 1fr); }
 }
+/* 平板/小笔记本（861–1100）：导航可能换到第二行，压缩间距；仍不够时自身横向滚动，不撑破页面 */
+@media (max-width: 1100px) and (min-width: 861px) {
+  .site-nav { gap: 8px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .site-nav::-webkit-scrollbar { display: none; }
+  .nav-group { padding-left: 9px; gap: 6px; }
+  .nav-group-items { gap: 10px; }
+  .nav-item { font-size: 13px; }
+}
 @media (max-width: 860px) {
   .site-head { height: auto; padding: 7px 12px 6px; flex-wrap: wrap; gap: 5px 12px; }
   .brand-name { font-size: 12px; }
   .brand-sub { display: none; }
-  .site-nav { width: 100%; gap: 18px; overflow-x: auto; scrollbar-width: none; }
+  .site-nav { width: 100%; gap: 8px; overflow-x: auto; scrollbar-width: none; }
   .site-nav::-webkit-scrollbar { display: none; }
+  .nav-group { gap: 0; padding-left: 12px; flex: 0 0 auto; }
+  .nav-group:first-child { padding-left: 0; }
+  .nav-group-label { display: none; }
+  .nav-group-items { gap: 18px; }
   .nav-item { font-size: 12px; }
   .workspace { padding: 14px 14px 48px; }
   .workspace-header { padding-bottom: 8px; }
@@ -1175,7 +1197,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 
 /* 小屏导航横向滚动，始终保持单行紧凑页头 */
 @media (max-width: 480px) {
-  .site-nav { flex: 1 1 100%; flex-wrap: nowrap; gap: 16px; }
+  .site-nav { flex: 1 1 100%; flex-wrap: nowrap; gap: 8px; }
   /* 小屏页头只留保证金覆盖与行情新鲜度；保证金来源时间在桌面端展示 */
   .data-health span:nth-child(3) { display: none; }
   /* 全景席位条:固定最小列宽之和(≈400px)超出小屏,压缩模板 */
