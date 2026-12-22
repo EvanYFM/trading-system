@@ -1570,12 +1570,229 @@ def build_metals(snapshot: dict, history: list[dict]) -> dict[str, object]:
     }
 
 
+# ================= 总览首屏判读块（Hero P1，2026-12-22） =================
+# 背景：总览原有 6 张等权摘要卡 + 7 个同权重章节，读者第一眼不知道「今天先看什么」。
+# Hero 只回答三件事：① 三组核心读数各指向哪边；② 它们是否同向；③ 若只看一个品种，
+# 今天看哪个、下一步看什么价位。所有字段都取自本快照既有结果，不在前端另算：
+#   - 读数：summary（三方净方向）/ cta（强档数）/ trendMoney.windows["5"]；
+#   - 焦点规则（2026-12-22 用户确认）：cta 中 directionConflict=true 的品种里，
+#     取 |趋势因子分 − 席位因子分| 最大者。12-21 为碳酸锂 LC（+59 vs −100，差 159）；
+#   - 价位：该品种 technical.keyLevels，取现价上方最近压力和下方最近两档支撑；
+#     技术位与行情合约不同月时不给出价位（避免拿不同月份合约的价位作比较）。
+
+
+def _hero_tone(long_count: int, short_count: int) -> str:
+    if long_count > short_count:
+        return "bull"
+    if short_count > long_count:
+        return "bear"
+    return "neutral"
+
+
+def _price_text(value: float) -> str:
+    return f"{value:,.2f}" if abs(value) < 100 else f"{value:,.0f}"
+
+
+def _hero_levels(instrument: dict[str, object] | None) -> tuple[dict[str, object] | None, str]:
+    """返回 (关键位 dict, 下一步句)。缺技术位或合约不同月 → (None, "")。"""
+    if not instrument:
+        return None, ""
+    technical = instrument.get("technical") or {}
+    quote = instrument.get("quote") or {}
+    key_levels = technical.get("keyLevels") or {}
+    if not key_levels:
+        return None, ""
+    quote_contract = contract_key(quote.get("contract"))
+    technical_contract = contract_key(technical.get("contract"))
+    if quote_contract and technical_contract and quote_contract != technical_contract:
+        return None, ""
+    close = optional_number(quote.get("close"))
+    if close is None:
+        close = optional_number(technical.get("close"))
+    if close is None:
+        return None, ""
+
+    def clean(entries: object, predicate) -> list[dict[str, object]]:
+        rows = []
+        for entry in entries or []:
+            value = optional_number((entry or {}).get("value"))
+            if value is not None and predicate(value):
+                rows.append({
+                    "label": str(entry.get("label") or ""),
+                    "value": round(value, 2),
+                    "text": _price_text(value),
+                })
+        return rows
+
+    resistances = sorted(clean(key_levels.get("resistances"), lambda value: value > close), key=lambda row: row["value"])
+    supports = sorted(clean(key_levels.get("supports"), lambda value: 0 < value < close), key=lambda row: row["value"], reverse=True)
+    if not resistances and not supports:
+        return None, ""
+    levels: dict[str, object] = {
+        "resistance": resistances[0] if resistances else None,
+        "support1": supports[0] if supports else None,
+        "support2": supports[1] if len(supports) > 1 else None,
+    }
+    parts = []
+    if resistances:
+        first = resistances[0]
+        parts.append(f"站上 {first['text']}（{first['label'] or '上方压力'}）才算修复")
+    if supports:
+        first = supports[0]
+        if len(supports) > 1:
+            second = supports[1]
+            parts.append(f"跌破 {first['text']}（{first['label'] or '支撑'}）看 {second['text']}（{second['label'] or '下一档'}）")
+        else:
+            parts.append(f"跌破 {first['text']}（{first['label'] or '支撑'}）转弱")
+    return levels, "；".join(parts)
+
+
+def _hero_focus(snapshot: dict[str, object]) -> dict[str, object] | None:
+    candidates = []
+    for row in snapshot.get("cta") or []:
+        if not row.get("directionConflict"):
+            continue
+        factors = row.get("factors") or {}
+        trend, seat = factors.get("trend"), factors.get("seat")
+        if trend is None or seat is None:
+            continue
+        candidates.append((abs(float(trend) - float(seat)), str(row.get("symbol") or ""), row, float(trend), float(seat)))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda entry: (-entry[0], entry[1]))
+    gap, symbol, row, trend, seat = candidates[0]
+    instruments = snapshot.get("instruments") or []
+    instrument = next((item for item in instruments if str(item.get("symbol")) == symbol), None)
+    levels, next_step = _hero_levels(instrument)
+    quote = (instrument or {}).get("quote") or {}
+    close = optional_number(quote.get("close"))
+    if close is None:
+        close = optional_number(row.get("close"))
+    score = row.get("score")
+    numeric_score = float(score) if isinstance(score, (int, float)) else None
+    tone = "bull" if numeric_score is not None and numeric_score > 0 else "bear" if numeric_score is not None and numeric_score < 0 else "neutral"
+    return {
+        "symbol": symbol,
+        "variety": str(row.get("variety") or symbol),
+        "sector": str(row.get("sector") or (instrument or {}).get("sector") or ""),
+        "close": close,
+        "changePct": optional_number(row.get("changePct")),
+        "score": score,
+        "signal": str(row.get("signal") or ""),
+        "tone": tone,
+        "trend": round(trend),
+        "seat": round(seat),
+        "gap": round(gap),
+        "reason": f"趋势 {trend:+.0f} / 席位 {seat:+.0f}，差值 {gap:.0f}，为当日趋势与席位背离最大",
+        "next": next_step,
+        "levels": levels,
+    }
+
+
+def build_hero(snapshot: dict[str, object]) -> dict[str, object]:
+    summary = snapshot.get("summary") or {}
+    cta_rows = snapshot.get("cta") or []
+    trend_money = snapshot.get("trendMoney") or {}
+    window5 = (trend_money.get("windows") or {}).get("5") or {}
+
+    bullish = int(summary.get("bullishCount") or 0)
+    bearish = int(summary.get("bearishCount") or 0)
+    instrument_count = int(summary.get("instrumentCount") or 0)
+    strong_bull = sum(1 for row in cta_rows if row.get("signal") == "强多")
+    strong_bear = sum(1 for row in cta_rows if row.get("signal") == "强空")
+    tm_long = len(window5.get("long") or [])
+    tm_short = len(window5.get("short") or [])
+    has_cta = bool(cta_rows)
+    has_trend = bool(window5)
+
+    breadth_tone = _hero_tone(bullish, bearish)
+    cta_tone = _hero_tone(strong_bull, strong_bear) if has_cta else "neutral"
+    tm_tone = _hero_tone(tm_long, tm_short) if has_trend else "neutral"
+    complete = has_cta and has_trend
+    if complete and breadth_tone == cta_tone == tm_tone and breadth_tone != "neutral":
+        sentence = "三组读数同向偏多。" if breadth_tone == "bull" else "三组读数同向偏空。"
+    elif complete and breadth_tone == cta_tone == tm_tone == "neutral":
+        sentence = "三组读数均无方向。"
+    elif complete:
+        headline = {"bull": "整体偏多", "bear": "整体偏空", "neutral": "多空均衡"}[breadth_tone]
+        sentence = f"{headline}，三组读数未同向。"
+    else:
+        sentence = "该快照读数不完整，仅列可用项。"
+
+    coverage = trend_money.get("coverage") or {}
+    readings = [
+        {
+            "key": "netDirection",
+            "label": "三方净方向",
+            "value": f"{bullish} 多 / {bearish} 空",
+            "note": f"商品样本 {instrument_count} 个，按保证金金额判断",
+            "tone": breadth_tone,
+        },
+        {
+            "key": "ctaStrong",
+            "label": "CTA 强档",
+            "value": f"{strong_bull} 强多 / {strong_bear} 强空" if has_cta else "未收录",
+            "note": "总分 ≥ +35 / ≤ −35 · 覆盖按可用因子重算" if has_cta else "该日快照没有 CTA 评分",
+            "tone": cta_tone,
+        },
+        {
+            "key": "trendMoney5",
+            "label": "趋势资金 5 日",
+            "value": f"{tm_long} 净多 / {tm_short} 净空" if has_trend else "未收录",
+            "note": (
+                f"六家前五汇总去重 · 覆盖 {coverage.get('rankedSymbols', '—')}/{coverage.get('universe', '—')} 个品种"
+                if has_trend else "该日快照没有趋势资金数据"
+            ),
+            "tone": tm_tone,
+        },
+    ]
+
+    def amount_note(item: dict[str, object]) -> str:
+        amount = optional_number(item.get("amountSignal"))
+        if amount is None:
+            return ""
+        text = f"{amount / 1e8:+.2f} 亿"
+        if item.get("amountScope") == "adjacent":
+            text += "（邻月估算）"
+        elif item.get("amountScope") == "unknown":
+            text += "（合约无法对应）"
+        return text
+
+    def leader(item: dict[str, object] | None) -> dict[str, str]:
+        if not item:
+            return {"value": "暂无", "note": ""}
+        value = f"{item.get('variety') or ''} {item.get('symbol') or ''}".strip()
+        return {"value": value, "note": amount_note(item)}
+
+    secondary = [
+        {
+            "label": "内外资同向",
+            "value": f"{int(summary.get('domesticForeignSameCount') or 0)} 个",
+            "note": f"家人反向 {int(summary.get('familyReverseCount') or 0)} 个，仅参考",
+            "tone": "neutral",
+        },
+        {"label": "最强净多", **leader(summary.get("strongestBullish")), "tone": "bull"},
+        {"label": "最强净空", **leader(summary.get("strongestBearish")), "tone": "bear"},
+    ]
+
+    return {
+        "stance": {"bull": "偏多", "bear": "偏空", "neutral": "均衡"}[breadth_tone],
+        "tone": breadth_tone,
+        "sentence": sentence,
+        "readings": readings,
+        "focus": _hero_focus(snapshot),
+        "secondary": secondary,
+    }
+
+
 def finalize_cta_snapshot(snapshot: dict, history: list[dict], path: Path) -> None:
     date = snapshot['date']
     snapshot['cta'] = build_cta_rows(history, load_loss_rows(date), load_option_rows(date))
     snapshot['bigMoneyTrend'] = build_big_money_trend(history)
     snapshot['metals'] = build_metals(snapshot, history)
     apply_focus_scores(snapshot, load_observations())
+    # Hero 放在 apply_focus_scores 之后：人工复核过的技术分改写要反映到判读块。
+    snapshot['hero'] = build_hero(snapshot)
     # Do not touch the valid snapshot until all score and baseline checks have passed.
     temporary = path.with_suffix('.json.tmp')
     temporary.write_text(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')

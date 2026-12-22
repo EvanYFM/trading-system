@@ -138,7 +138,7 @@ for (const [label, selector, min] of [
   ["核心品种全景", "#corePanorama", 40],
   ["大资金趋势", "#netFlowGrid", 20],
   ["席位方向潮汐", "#tideGrid", 10],
-  ["总览摘要", "#summaryStrip", 10],
+  ["今日判读", "#hero", 40],
 ]) {
   const node = window.document.querySelector(selector);
   const length = (node?.textContent || "").trim().length;

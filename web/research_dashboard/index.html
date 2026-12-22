@@ -86,35 +86,40 @@
 
       <!-- 工作区页头 -->
       <header class="workspace-header">
-        <div>
-          <div class="eyebrow">POSITIONING · MARGIN FLOW · TREND · RISK</div>
-          <h1>投研全景</h1>
-        </div>
-        <div class="header-meta">
-          <span class="meta-label">数据日期</span>
-          <button id="calBtn" class="date-link" type="button" aria-label="切换数据日期">
-            <b id="dateText">—</b>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
-          </button>
-          <span id="freshnessBadge" class="status-pill"></span>
-          <!-- 日历弹层 -->
-          <div id="calPanel" class="cal" hidden>
-            <div class="cal-head">
-              <button id="calPrev" class="cal-nav" type="button" aria-label="上一月">‹</button>
-              <strong id="calTitle">—</strong>
-              <button id="calNext" class="cal-nav" type="button" aria-label="下一月">›</button>
+        <div class="header-main">
+          <div>
+            <div class="eyebrow">POSITIONING · MARGIN FLOW · TREND · RISK</div>
+            <h1>投研全景</h1>
+          </div>
+          <div class="header-meta">
+            <span class="meta-label">数据日期</span>
+            <button id="calBtn" class="date-link" type="button" aria-label="切换数据日期">
+              <b id="dateText">—</b>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+            </button>
+            <span id="freshnessBadge" class="status-pill"></span>
+            <!-- 日历弹层 -->
+            <div id="calPanel" class="cal" hidden>
+              <div class="cal-head">
+                <button id="calPrev" class="cal-nav" type="button" aria-label="上一月">‹</button>
+                <strong id="calTitle">—</strong>
+                <button id="calNext" class="cal-nav" type="button" aria-label="下一月">›</button>
+              </div>
+              <div class="cal-grid cal-week"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+              <div id="calDays" class="cal-grid cal-days"></div>
+              <p class="cal-foot"><span class="c-dot"></span>有快照的交易日 · 点击切换</p>
             </div>
-            <div class="cal-grid cal-week"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
-            <div id="calDays" class="cal-grid cal-days"></div>
-            <p class="cal-foot"><span class="c-dot"></span>有快照的交易日 · 点击切换</p>
           </div>
         </div>
+        <!-- 数据健康：保证金覆盖/行情新鲜度属于页面可信度，不占今日判读位 -->
+        <p id="dataHealth" class="data-health" aria-label="数据健康"></p>
       </header>
 
       <!-- 一 总览 -->
       <section id="view-overview" class="view is-active" aria-labelledby="overview-title">
         <h2 id="overview-title" class="sr-only">总览</h2>
-        <div id="summaryStrip" class="summary-strip"></div>
+        <!-- 今日判读（Hero P1）：三组核心读数 + 一个焦点品种；其余摘要降为页头数据健康与下方次级注记 -->
+        <div id="hero" class="hero" aria-label="今日判读"></div>
 
         <div class="section-heading">
           <div><span class="section-index">一</span><h2>今日三方强共振</h2></div>

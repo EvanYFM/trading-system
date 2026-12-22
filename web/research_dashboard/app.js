@@ -151,25 +151,119 @@ function scopeNote(item) {
   return "";
 }
 
-function renderSummary() {
-  const snapshot = currentSnapshot();
-  const summary = snapshot.summary;
-  const bull = summary.strongestBullish;
-  const bear = summary.strongestBearish;
+const toneTextClass = (tone) => tone === "bull" ? "bull-text" : tone === "bear" ? "bear-text" : "neutral-text";
+
+/* 旧快照（2026-12-22 前构建，无 hero 字段）的降级判读：只列快照内已有的读数。
+   焦点品种规则只在构建期算（scripts/build_research_dashboard.py::build_hero），
+   前端不复制一份，避免历史页与新页各算各的。 */
+function legacyHero(snapshot) {
+  const summary = snapshot.summary || {};
   const ctaRows = snapshot.cta || [];
-  const ctaStrongBull = ctaRows.filter((row) => row.signal === "强多").length;
-  const ctaStrongBear = ctaRows.filter((row) => row.signal === "强空").length;
-  $("#summaryStrip").innerHTML = [
-    summaryCard("三方净方向", `${summary.bullishCount} 多 / ${summary.bearishCount} 空`, `商品样本 ${summary.instrumentCount} 个，按保证金金额判断`),
-    /* CTA 强档提到主位：5 日远期收益回测里只有它具备明显超额，
-       家人反向的超额约 +0.01%，仅作参考（详见页面底部口径说明）。 */
-    summaryCard("CTA 强档", `${ctaStrongBull} 强多 / ${ctaStrongBear} 强空`, backtestLine("full"), ctaStrongBull > ctaStrongBear ? "bull-text" : ctaStrongBear > ctaStrongBull ? "bear-text" : "neutral-text"),
-    summaryCard("内外资同向", summary.domesticForeignSameCount || 0, `家人反向 ${summary.familyReverseCount || 0} 个（仅参考，无超额）`),
-    summaryCard("最强净多", bull ? `${bull.variety} ${bull.symbol}` : "暂无", bull ? `${formatAmount(bull.amountSignal)}${scopeNote(bull)}` : "今日无净多品种", "bull-text"),
-    summaryCard("最强净空", bear ? `${bear.variety} ${bear.symbol}` : "暂无", bear ? `${formatAmount(bear.amountSignal)}${scopeNote(bear)}` : "今日无净空品种", "bear-text"),
-    summaryCard("保证金覆盖", `${(summary.marginCoverage * 100).toFixed(0)}%`, `${summary.marginSourceUpdate || "来源时间未披露"} · ${summary.marginCacheNote || "状态未知"}`),
-  ].join("");
-  const latestDisclosure = snapshot.disclosureDates.at(-1) || "未披露";
+  const window5 = snapshot.trendMoney?.windows?.["5"];
+  const toneOf = (longCount, shortCount) => longCount > shortCount ? "bull" : shortCount > longCount ? "bear" : "neutral";
+  const bullish = numeric(summary.bullishCount);
+  const bearish = numeric(summary.bearishCount);
+  const strongBull = ctaRows.filter((row) => row.signal === "强多").length;
+  const strongBear = ctaRows.filter((row) => row.signal === "强空").length;
+  const tmLong = (window5?.long || []).length;
+  const tmShort = (window5?.short || []).length;
+  const breadthTone = toneOf(bullish, bearish);
+  const ctaTone = ctaRows.length ? toneOf(strongBull, strongBear) : "neutral";
+  const tmTone = window5 ? toneOf(tmLong, tmShort) : "neutral";
+  let sentence = "该日快照读数不完整，仅列可用项。";
+  if (ctaRows.length && window5) {
+    if (breadthTone === ctaTone && ctaTone === tmTone && breadthTone !== "neutral") {
+      sentence = breadthTone === "bull" ? "三组读数同向偏多。" : "三组读数同向偏空。";
+    } else if (breadthTone === "neutral" && ctaTone === "neutral" && tmTone === "neutral") {
+      sentence = "三组读数均无方向。";
+    } else {
+      sentence = `${breadthTone === "bull" ? "整体偏多" : breadthTone === "bear" ? "整体偏空" : "多空均衡"}，三组读数未同向。`;
+    }
+  }
+  const readings = [{
+    label: "三方净方向",
+    value: `${bullish} 多 / ${bearish} 空`,
+    note: `商品样本 ${numeric(summary.instrumentCount)} 个，按保证金金额判断`,
+    tone: breadthTone,
+  }];
+  if (ctaRows.length) {
+    readings.push({label: "CTA 强档", value: `${strongBull} 强多 / ${strongBear} 强空`, note: "总分 ≥ +35 / ≤ −35 · 覆盖按可用因子重算", tone: ctaTone});
+  }
+  if (window5) {
+    const coverage = snapshot.trendMoney?.coverage || {};
+    readings.push({label: "趋势资金 5 日", value: `${tmLong} 净多 / ${tmShort} 净空`, note: `六家前五汇总去重 · 覆盖 ${coverage.rankedSymbols ?? "—"}/${coverage.universe ?? "—"} 个品种`, tone: tmTone});
+  }
+  const leader = (item) => item
+    ? {value: `${item.variety || ""} ${item.symbol || ""}`.trim(), note: item.amountSignal == null ? "" : `${formatAmount(item.amountSignal)}${scopeNote(item)}`}
+    : {value: "暂无", note: ""};
+  return {
+    sentence, tone: breadthTone, readings, focus: null,
+    secondary: [
+      {label: "内外资同向", value: `${numeric(summary.domesticForeignSameCount)} 个`, note: `家人反向 ${numeric(summary.familyReverseCount)} 个，仅参考`, tone: "neutral"},
+      {label: "最强净多", ...leader(summary.strongestBullish), tone: "bull"},
+      {label: "最强净空", ...leader(summary.strongestBearish), tone: "bear"},
+    ],
+  };
+}
+
+function renderHero() {
+  const snapshot = currentSnapshot();
+  const hero = snapshot.hero || legacyHero(snapshot);
+  const summary = snapshot.summary || {};
+
+  const readings = (hero.readings || []).map((reading) => `
+    <div class="hero-reading">
+      <span class="hero-reading-label">${escapeHtml(reading.label)}</span>
+      <strong class="hero-reading-value ${toneTextClass(reading.tone)}">${escapeHtml(reading.value)}</strong>
+      <span class="hero-reading-note">${escapeHtml(reading.note || "")}</span>
+    </div>`).join("");
+
+  const focus = hero.focus;
+  let focusHtml = "";
+  if (focus) {
+    const next = focus.next
+      ? `<span class="hero-focus-next"><b>下一步</b>${escapeHtml(focus.next)}</span>`
+      : `<span class="hero-focus-next hero-focus-muted"><b>下一步</b>技术位与行情合约不同月，暂不给出价位</span>`;
+    focusHtml = `<button class="hero-focus" type="button" data-open-symbol="${escapeHtml(focus.symbol)}" aria-label="查看${escapeHtml(focus.variety)}详情">
+      <span class="hero-focus-kicker">今日最值得追踪<em>趋势与席位背离最大</em></span>
+      <span class="hero-focus-head">
+        <strong>${escapeHtml(focus.variety)}</strong>
+        <small>${escapeHtml(focus.symbol)}${focus.sector ? ` · ${escapeHtml(focus.sector)}` : ""}</small>
+        <span class="hero-focus-quote"><b>${focus.close == null ? "—" : numeric(focus.close).toLocaleString("zh-CN", {maximumFractionDigits: 0})}</b><em class="${signClass(focus.changePct)}">${focus.changePct == null ? "" : formatSigned(focus.changePct, 2) + "%"}</em></span>
+        <span class="hero-focus-score ${toneTextClass(focus.tone)}">CTA ${focus.score == null ? "—" : formatSigned(focus.score)} ${escapeHtml(focus.signal || "")}</span>
+      </span>
+      <span class="hero-focus-reason">${escapeHtml(focus.reason || "")}</span>
+      ${next}
+    </button>`;
+  } else if (snapshot.hero) {
+    focusHtml = `<p class="hero-focus-empty">今日没有趋势与席位背离（directionConflict）的品种，按上方三组读数看。</p>`;
+  }
+
+  const secondary = (hero.secondary || []).length
+    ? `<p class="hero-secondary">${hero.secondary.map((item) => `<span><b>${escapeHtml(item.label)}</b>${escapeHtml(item.value)}<em class="${toneTextClass(item.tone)}">${escapeHtml(item.note || "")}</em></span>`).join("")}</p>`
+    : "";
+
+  $("#hero").innerHTML = `
+    <div class="hero-head">
+      <div class="hero-kicker">TODAY'S READ · 今日判读</div>
+      <h2 class="hero-sentence">${escapeHtml(hero.sentence || "")}</h2>
+    </div>
+    <div class="hero-readings" role="group" aria-label="${escapeHtml((hero.readings || []).map((item) => `${item.label} ${item.value}`).join("；"))}">${readings}</div>
+    ${focusHtml}
+    ${secondary}`;
+
+  /* 数据健康移入页头：保证金覆盖 / 行情新鲜度 / 保证金来源更新时间 */
+  const coverage = summary.marginCoverage == null ? "—" : `${(numeric(summary.marginCoverage) * 100).toFixed(0)}%`;
+  const healthEl = $("#dataHealth");
+  if (healthEl) {
+    healthEl.innerHTML = [
+      `<span><b>保证金覆盖</b>${coverage}</span>`,
+      `<span><b>行情新鲜</b>${numeric(summary.quoteFreshCount)}/${numeric(summary.instrumentCount)}</span>`,
+      `<span><b>保证金来源</b>${escapeHtml(summary.marginSourceUpdate || "时间未披露")}${summary.marginCacheNote ? ` · ${escapeHtml(summary.marginCacheNote)}` : ""}</span>`,
+    ].join("");
+  }
+
+  const latestDisclosure = (snapshot.disclosureDates || []).at(-1) || "未披露";
   const delayed = latestDisclosure.replaceAll("-", "") !== state.date;
   const badge = $("#freshnessBadge");
   badge.textContent = delayed ? `披露滞后 ${latestDisclosure}` : `披露已同步 ${latestDisclosure}`;
@@ -1855,7 +1949,7 @@ function renderAll() {
     window.initCalendar(allDates, state.date);
   }
   renderDateControls();
-  renderSummary();
+  renderHero();
   renderFocus();
   renderTide();
   renderCorePanorama();
@@ -2346,7 +2440,7 @@ dashboardLoad
       renderHistoryView();
       renderCloudSyncStatus();
     });
-    loadBacktest().then(() => { renderSummary(); if (state.view === "cta") renderCta(); });
+    loadBacktest().then(() => { if (state.view === "cta") renderCta(); });
     preloadHistoricalSnapshots().then(() => { if (state.view !== "decisions") renderAll(); });
   })
   .catch((error) => {
