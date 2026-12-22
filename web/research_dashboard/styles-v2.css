@@ -77,7 +77,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 700; font-feature-settings: "tnum" 1; }
 .bull-text { color: var(--up); }
 .bear-text { color: var(--down); }
-.neutral-text { color: var(--neutral); }
+.neutral-text { color: var(--gray); }
 h1, h2, h3 { font-family: var(--serif); }
 
 /* ================= 顶栏(花园式导航) ================= */
@@ -156,7 +156,7 @@ h1, h2, h3 { font-family: var(--serif); }
 }
 .data-health span { white-space: nowrap; }
 .data-health b { margin-right: 5px; color: var(--charcoal); font-weight: 600; letter-spacing: .06em; }
-.eyebrow { color: var(--cinnabar); font: 600 10px/1.4 var(--sans); letter-spacing: .3em; }
+.eyebrow { color: var(--gray); font: 600 10px/1.4 var(--sans); letter-spacing: .3em; }
 h1 { margin: 8px 0 0; font-size: clamp(24px, 3vw, 34px); font-weight: 600; letter-spacing: .12em; line-height: 1.25; }
 .header-meta { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .date-select-label { color: var(--gray); font-size: 12px; white-space: nowrap; }
@@ -167,13 +167,16 @@ h1 { margin: 8px 0 0; font-size: clamp(24px, 3vw, 34px); font-weight: 600; lette
   font: 600 12px/1 var(--sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* 状态徽章不再借用红/绿（绿=跌/空，会被误读为方向）；同步=墨框，滞后=墨框加粗 */
 .status-pill {
-  display: inline-flex; align-items: center; min-height: 30px;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px;
   padding: 0 11px;
-  border: 1px solid var(--down); color: var(--down); background: var(--down-soft);
+  border: 1px solid var(--line-strong); color: var(--charcoal); background: transparent;
   font-size: 11px; white-space: nowrap;
 }
-.status-pill.is-stale { color: var(--cinnabar); background: var(--amber-soft); border-color: var(--cinnabar); }
+.status-pill::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--gray); flex: 0 0 auto; }
+.status-pill.is-stale { color: var(--ink); background: var(--paper-soft); border-color: var(--ink); font-weight: 600; }
+.status-pill.is-stale::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink); }
 
 .view { display: none; }
 .view.is-active { display: block; animation: view-enter .18s ease-out both; }
@@ -190,7 +193,7 @@ h1 { margin: 8px 0 0; font-size: clamp(24px, 3vw, 34px); font-weight: 600; lette
 .section-heading p { margin: 0; max-width: 520px; color: var(--gray); font-size: 11px; text-align: right; line-height: 1.5; }
 .section-heading.compact { margin-top: 0; }
 .section-heading.top-heading { margin-top: 34px; }
-.section-index { color: var(--cinnabar); font: 600 15px/1 var(--serif); }
+.section-index { color: var(--gray); font: 600 15px/1 var(--serif); }
 
 /* ================= 摘要条 ================= */
 .summary-strip {
@@ -214,7 +217,7 @@ h1 { margin: 8px 0 0; font-size: clamp(24px, 3vw, 34px); font-weight: 600; lette
    朱砂只用在焦点卡的左边框（唯一「今天先看这个」的强调），方向仍只用红/绿。 */
 .hero { margin-top: 14px; }
 .hero-head { padding: 4px 0 14px; }
-.hero-kicker { color: var(--cinnabar); font: 600 10px/1.4 var(--sans); letter-spacing: .28em; }
+.hero-kicker { color: var(--gray); font: 600 10px/1.4 var(--sans); letter-spacing: .28em; }
 .hero-sentence {
   margin: 8px 0 0;
   font: 600 clamp(22px, 2.5vw, 30px)/1.35 var(--serif);
@@ -242,7 +245,7 @@ h1 { margin: 8px 0 0; font-size: clamp(24px, 3vw, 34px); font-weight: 600; lette
   transition: background .2s;
 }
 .hero-focus:hover { background: var(--paper-soft); }
-.hero-focus-kicker { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; color: var(--cinnabar); font-size: 11px; font-weight: 600; letter-spacing: .12em; }
+.hero-focus-kicker { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; color: var(--charcoal); font-size: 11px; font-weight: 600; letter-spacing: .12em; }
 .hero-focus-kicker em { color: var(--gray); font-style: normal; font-weight: 400; letter-spacing: .04em; }
 .hero-focus-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
 .hero-focus-head strong { font: 600 20px/1.3 var(--serif); letter-spacing: .06em; }
@@ -844,7 +847,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 /* 通用日历弹层：fixed 定位跟随锚点，视觉沿用顶栏日历。
    注意双类选择器：必须压过 .cal 基类的 absolute 定位（基类在表更后方） */
 .cal.cal-pop { position: fixed; top: 0; left: 0; width: 264px; box-shadow: 0 12px 30px rgba(0, 0, 0, .16); }
-.cal.cal-pop .cal-day.is-selected { background: var(--cinnabar); color: var(--paper); }
+.cal.cal-pop .cal-day.is-selected { background: var(--ink); color: var(--paper); }
 .history-symbol-item {
   position: relative;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px;
@@ -963,7 +966,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
   padding-bottom: 2px;
   white-space: nowrap;
 }
-.date-link:hover { color: var(--cinnabar); border-bottom-color: var(--cinnabar); }
+.date-link:hover { color: var(--ink); border-bottom-color: var(--ink); }
 .date-link b { font: 600 13px/1 var(--sans); letter-spacing: .08em; font-variant-numeric: tabular-nums; }
 .date-link svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .cal {
@@ -1000,7 +1003,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 .cal-day:hover { background: var(--paper-soft); }
 .cal-day.has-data::after {
   content: ""; position: absolute; bottom: 3px; left: 50%; transform: translateX(-50%);
-  width: 4px; height: 4px; border-radius: 50%; background: var(--cinnabar);
+  width: 4px; height: 4px; border-radius: 50%; background: var(--ink);
 }
 .cal-day.is-selected { background: var(--ink); color: var(--paper); }
 .cal-day.is-selected::after { background: var(--paper); }
@@ -1342,7 +1345,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 .tag.tag-ref { color: var(--muted); border-style: dashed; font-weight: 400; opacity: .75; }
 
 /* 2026-11-20 审计修复：模型分歧 / 单因子 / 潮汐例外 / 业绩块 */
-.tag.tag-warn { color: #8a5a00; border: 1px solid #d9a441; background: #fdf6e3; font-weight: 600; }
+.tag.tag-warn { color: var(--ink); border: 1px solid var(--ink); background: transparent; font-weight: 600; }
 .row-flag { display: inline-block; margin-left: 4px; }
 .tide-note { margin: 8px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--muted); }
 .cta-backtest { margin: 8px 0 12px; padding: 10px 12px; font-size: 12px; line-height: 1.7; color: var(--muted); border-left: 2px solid var(--line-strong); background: var(--paper-soft); }
@@ -1350,7 +1353,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 .instrument-sub { display: block; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
 
 /* 2026-11-23 审计：CTA 动量改口径后的新字段 */
-.recovery-hit { color: #fff; background: #A32D2D; padding: 0 4px; font-weight: 500; }
+.recovery-hit { color: var(--paper); background: var(--ink); padding: 0 4px; font-weight: 500; }
 .cta-direction-extra { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
 .cta-direction-extra > div { padding: 8px 10px; background: var(--paper-soft); border-left: 2px solid var(--line-strong); }
 .cta-direction-extra small { display: block; font-size: 11px; color: var(--muted); }
@@ -1360,7 +1363,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 /* 2026-11-23：核心全景区分「常驻指标」与「事件型指标」——
    波动调整动量常驻但弱化，恢复触发是稀有事件（当日 2/58）用强调色 */
 .tag.tag-vol { color: var(--muted); border-color: var(--line); font-weight: 400; font-variant-numeric: tabular-nums; }
-.tag.tag-hit { color: #fff; background: #A32D2D; border-color: #A32D2D; font-weight: 500; }
+.tag.tag-hit { color: var(--paper); background: var(--ink); border-color: var(--ink); font-weight: 500; }
 
 /* 趋势资金（2026-12-14 六家前五汇总）：三列 —— 品种 / 六家合计 / 上榜家数；
    券商名单、四个分项、多空并存提示各占整行（跨三列），不挤 86px 的净额列 */
@@ -1373,7 +1376,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
   grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px;
   margin-top: 1px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
-.trendmoney-block .tm-conflict { grid-column: 1 / -1; font-size: 10px; line-height: 1.6; color: var(--neutral); }
+.trendmoney-block .tm-conflict { grid-column: 1 / -1; font-size: 10px; line-height: 1.6; color: var(--gray); }
 
 /* 金属板块观察（2026-12-07） */
 .metals-core { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }
@@ -1398,7 +1401,7 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
 .ratio-bar { height: 3px; background: var(--line); }
 .ratio-bar span { display: block; height: 3px; background: var(--ink); }
 .metals-table td { font-variant-numeric: tabular-nums; }
-.metal-flag { display: inline-block; margin-right: 4px; font-size: 10px; color: #8a5a00; }
+.metal-flag { display: inline-block; margin-right: 4px; font-size: 10px; color: var(--gray); }
 
 /* ===== 复盘 Markdown 导入（2026-12-10）===== */
 .review-import{display:grid;gap:12px;padding:16px 18px;margin:0 0 18px;
