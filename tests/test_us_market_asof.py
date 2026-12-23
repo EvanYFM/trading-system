@@ -148,6 +148,13 @@ class TrailingCloseFillTests(unittest.TestCase):
                                                                  tzinfo=timezone.utc).timestamp())))
         self.assertEqual(out, [None])
 
+    def test_fills_prev_session_when_period_points_to_next_day(self):
+        # 次日盘前：currentTradingPeriod.regular 已指向下一交易日，rmt 早于该 end；
+        # 但空棒与 rmt 同日且已过 16:00 ET，必须仍回填（2026-12-23 实测：否则丢 12-22 整根）
+        out = us.fill_trailing_close([self.BAR], [None],
+                                     self._meta(end=self.CLOSE + 24 * 3600))
+        self.assertEqual(out, [759.81])
+
     def test_skips_without_meta_price(self):
         self.assertEqual(us.fill_trailing_close([self.BAR], [None], {"regularMarketTime": self.CLOSE}), [None])
         self.assertEqual(us.fill_trailing_close([self.BAR], [None], {}), [None])

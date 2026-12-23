@@ -637,6 +637,34 @@ STD-002（Macro 注册表 7 项源）——本站的 SP500 广度、SOFR 等为�
 - 全量时 **24 行**（7 + 19 − 2 去重）；旧快照只有 3 只时自动降级为「展示 1/7 只」，不报错、不补数据。
 - **2026-12-23 起的新快照生效**；20261222 及之前快照不回填（展示维持龙头 3 只）。
 
+### 4f.24 AI 产业链景气跟踪（2026-12-23）
+学习《AI年度回顾与展望：从狂欢到算账》（Anan / 培风客）框架，只把有免费源的部分数据化，
+快照新增顶层 `ai_value_chain`，前端在 ③ AI 个股表下方新建区块（旧快照缺字段自动不显示）：
+
+| 文章维度 | 落地字段 | 数据源 / 口径 |
+|---|---|---|
+| 需求与结构轮动（硬件→应用；网安独立强逻辑） | `rotation` | 硬件 = semis 7 + infra 6 等权；应用 = cloud 6 等权；网安 6 只等权（新增 CRWD/PANW/FTNT/ZS/TENB/QLYS）；差值 = 20 日涨跌相减（= RS20 差） |
+| 成本 / 存储通胀（利润向上游集中） | `cost` | MU−SMH 20 日收益差（无免费 DRAM 现货价，只做代理） |
+| 供给 / 云厂资本开支与 FCF 缺口 | `capex` | SEC XBRL companyconcept（10-Q/10-K）→ 单季拆解 → TTM：TTM Capex/同比、TTM CFO、TTM FCF、FCF 较上年（$bn）。5 家：MSFT/GOOGL/AMZN/META/ORCL；AMZN 的购置用 `PaymentsToAcquireProductiveAssets` |
+| 估值压缩 | `drawdown` | ^SOX / SMH / NVDA 距 252 日高点回撤（只作价格代理，无前瞻 EPS） |
+| 融资约束 | 引用 ④ `liquidity.ai_funding`（不重复存储） | CP 利差、CCC−BB、CRWV 60日、③/④ 阶段 |
+| ARR / GPU 租金 / 前瞻 EPS / ROIC−WACC / 并网政策 | `gaps`（只标注，不造代理） | 无免费源 |
+
+- 新增行情取数：`AI_CYBER` 6 只、`^SOX`；不改 `DISPERSION_POOL`（固定池）与 `WATCHLIST`。
+- FCF 用「较上年变化 $bn」而非同比%：AMZN 由 +10.6bn 转 −46.9bn，百分比会算成 −542% 而失真。
+- 季频解析规则：同财年起点累计值逐期相减；同区间取最新 filed；只接受 75–105 天单季段；
+  缺季 TTM 返回 None，不拼 3 季凑数（`quarterly_from_facts` / `ttm_stats` / `fetch_cloud_capex`）。
+- **EDGAR UA 实测**：github 域邮箱或带冒号的写法 403；`SEC_UA` 用 `...contact@example.com` 为 200。
+  `http_get` 增加可选 `headers` 参数（不传沿用默认 UA）。
+- 2026-12-23 回填 20261222（`revisions` 记 field_backfill）：硬件 20日 +8.18 / 应用 +0.69
+  （差 −7.49pp，阶段上仍是硬件占优，不是文章说的「已转向应用」）；网安 20日 +28.47
+  （相对应用 +27.78pp）；MU−SMH +12.91pp；云厂 TTM Capex 709.8bn（同比 +94.4%）、
+  TTM FCF 18.2bn（较上年 −175.6bn，AMZN/ORCL 为负）；SOX 距 6/22 高点 −34.0%、NVDA −43.6%。
+- 附带修 `fill_trailing_close`：次日盘前时 `currentTradingPeriod.regular` 已指向下一交易日，
+  原 `rmt >= end` 判否会把上一交易日整根 K 线丢掉（2026-12-23 18:30 实测，12-22 全市场被丢）；
+  改为 `rmt >= end or rmt_et.hour >= 16` 并加 1 条测试。**手动回填请避开北京 17:00–21:30（美股盘前）。**
+- 新增 16 条 AI 产业链测试（另 asof 1 条）。
+
 ## 5. 已知工程坑
 
 0. **期货连续合约换月会污染相邻快照价差**：CL=F/GC=F 换月时，两日收盘价差会包含合约切换，不等于当日涨跌。

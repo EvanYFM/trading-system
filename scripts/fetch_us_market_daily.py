@@ -30,7 +30,7 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -213,6 +213,38 @@ FRED_KEY_FILE = WORKSPACE / "macro-workstation" / "config" / "fred_api_key.txt"
 # 拆解方式：vs_xlk 看科技风格，vs_sector_matched 剥离行业配置后剩下的选股效应。
 AI_POWER_NAMES = {"VST", "CEG", "GEV"}   # 属 XLU（公用事业/电力）
 
+# ---------------------------------------------------------------- AI 产业链景气跟踪（2026-12-23）
+# 学习《AI年度回顾与展望：从狂欢到算账》（Anan / 培风客）的框架，只落地可免费取数的维度：
+#   需求结构（硬件⇄应用⇄网安轮动）· 成本（存储通胀代理 MU/SMH）· 资本开支（五大云厂 TTM
+#   Capex/CFO/FCF，SEC XBRL）· 估值（价格回撤代理）· 融资（复用④ liquidity.ai_funding）。
+# 不能数据化的维度写进 gaps，不造代理：ARR、GPU 租金、前瞻 EPS/PE、ROIC−WACC、并网/政策。
+AI_CYBER = (("CRWD", "CrowdStrike"), ("PANW", "Palo Alto Networks"), ("FTNT", "Fortinet"),
+            ("ZS", "Zscaler"), ("TENB", "Tenable"), ("QLYS", "Qualys"))
+# 五大云厂。AMZN 的「购置不动产与设备」用 PaymentsToAcquireProductiveAssets 标签（其余用 PP&E）。
+# ORCL 财年 6 月–5 月，报告期与其余四家（自然季度）错季，各自按最新已披季度计算。
+CLOUD_CAPEX = (
+    {"ticker": "MSFT", "name": "微软", "cik": "0000789019",
+     "capex": "PaymentsToAcquirePropertyPlantAndEquipment"},
+    {"ticker": "GOOGL", "name": "Alphabet", "cik": "0001652044",
+     "capex": "PaymentsToAcquirePropertyPlantAndEquipment"},
+    {"ticker": "AMZN", "name": "亚马逊", "cik": "0001018724",
+     "capex": "PaymentsToAcquireProductiveAssets"},
+    {"ticker": "META", "name": "Meta", "cik": "0001326801",
+     "capex": "PaymentsToAcquirePropertyPlantAndEquipment"},
+    {"ticker": "ORCL", "name": "甲骨文", "cik": "0001341439",
+     "capex": "PaymentsToAcquirePropertyPlantAndEquipment"},
+)
+CFO_CONCEPT = "NetCashProvidedByUsedInOperatingActivities"
+# SEC 对 UA 敏感：github 域邮箱或带冒号的写法实测 403，此 UA 实测 200（2026-12-23）
+SEC_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) us-market-pipeline/1.0 contact@example.com"}
+AI_CHAIN_GAPS = (
+    "ARR（OpenAI/Anthropic 未披露，月频估算仅媒体口径）",
+    "GPU 租金（Silicon Data / Ornn 付费，无免费日频源）",
+    "前瞻 EPS/PE 与一致预期（无免费源）",
+    "ROIC−WACC（需利息/税项/租赁资本化细节，季频且口径不一）",
+    "数据中心并网队列与政策审批（新闻事件，非数据序列）",
+)
+
 # 离散度样本池：v1 只保留「个股 + 11 个 GICS 行业 ETF」。
 # 旧实现遍历 series 里所有非指数标的，池随取数清单漂移——2026-11-10 由 57 增至 58、
 # 11-18 加入 9 只 ETF 比值标的后增至 64，跨断点的 z2 计数与横截面标准差不可直接比较。
@@ -227,11 +259,12 @@ DISPERSION_POOL = sorted(
 )
 
 # ---------------------------------------------------------------- HTTP
-def http_get(url: str, timeout: int = 20, retries: int = 2, ua: bool = True) -> bytes:
+def http_get(url: str, timeout: int = 20, retries: int = 2, ua: bool = True,
+             headers: dict | None = None) -> bytes:
     last = None
     for attempt in range(retries + 1):
         try:
-            req = urllib.request.Request(url, headers=UA if ua else {})
+            req = urllib.request.Request(url, headers=headers or (UA if ua else {}))
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
         except Exception as e:  # noqa: BLE001
@@ -265,10 +298,13 @@ def fill_trailing_close(ts: list, closes: list, meta: dict) -> list:
     if day(rmt) != day(ts[-1]):
         return closes
     end = ((meta.get("currentTradingPeriod") or {}).get("regular") or {}).get("end")
+    rmt_et = datetime.fromtimestamp(rmt, tz=timezone.utc).astimezone(ET_APPROX)
     if end:
-        closed = rmt >= end
+        # 次日盘前（北京时间傍晚）Yahoo 会把 currentTradingPeriod.regular 指向下一交易日，
+        # 此时 rmt 早于该 end 但上一场已收盘——加「同日且已过 16:00 ET」兜底（2026-12-23 实测）。
+        closed = rmt >= end or rmt_et.hour >= 16
     else:
-        closed = datetime.fromtimestamp(rmt, tz=timezone.utc).astimezone(ET_APPROX).hour >= 16
+        closed = rmt_et.hour >= 16
     if not closed:
         return closes
     print(f"  [fill] 当日 close 为空，回填 {day(ts[-1])} = {px}（meta.regularMarketPrice）", flush=True)
@@ -340,6 +376,196 @@ def build_ai_stocks(series: dict[str, list[tuple[str, float]]],
              **ticker_block(series.get(s, []), spx20)}
             for theme_key, (_, members) in AI_THEMES.items()
             for i, (s, n) in enumerate(members)]
+
+
+# ---------------------------------------------------------------- AI 产业链景气跟踪（2026-12-23）
+def quarterly_from_facts(doc: dict) -> dict[str, float]:
+    """SEC XBRL companyconcept → 单季 USD 序列 {end: value}。
+
+    10-Q/10-K 的现金流科目多为**年初至今累计**（Q1 3M、Q2 6M、Q3 9M、10-K 12M）：
+    同一 start（财年起点）逐期相减得到单季；亦兼容直接披露单季的公司。
+    同 (start, end) 多值取最新 filed；只接受约一季度长度（75–105 天）的区间，避免错拼。
+    """
+    best: dict[tuple[str, str], dict] = {}
+    for x in (doc.get("units") or {}).get("USD", []):
+        if x.get("form") not in ("10-Q", "10-K") or not x.get("start") or not x.get("end"):
+            continue
+        k = (x["start"], x["end"])
+        if k not in best or x.get("filed", "") >= best[k].get("filed", ""):
+            best[k] = x
+    by_start: dict[str, list[dict]] = {}
+    for x in best.values():
+        by_start.setdefault(x["start"], []).append(x)
+    q: dict[str, float] = {}
+    for start, xs in by_start.items():
+        xs.sort(key=lambda z: z["end"])
+        prev_end, prev_val = None, 0
+        for x in xs:
+            if (date.fromisoformat(x["end"]) - date.fromisoformat(start)).days > 370:
+                continue
+            seg = (date.fromisoformat(x["end"]) - date.fromisoformat(prev_end or start)).days
+            val = x["val"] - prev_val
+            if 75 <= seg <= 105 and val is not None:
+                q[x["end"]] = val
+            prev_end, prev_val = x["end"], x["val"]
+    return dict(sorted(q.items()))
+
+
+def ttm_stats(q: dict[str, float], end: str | None = None) -> dict | None:
+    """单季序列 → 以 end（默认最新季）结尾的 TTM 与同比（上年同季）。
+
+    要求末 4 季连续（相邻 75–105 天）；缺季返回 None，不拼 3 季凑数。
+    上年同季取距今 355–372 天内最近的季末（容忍财年 52/53 周与闰年）。
+    """
+    ends = sorted(q)
+    if not ends:
+        return None
+    end = end or ends[-1]
+    if end not in q:
+        return None
+    i = ends.index(end)
+    if i < 3:
+        return None
+    last4 = ends[i - 3:i + 1]
+    for a, b in zip(last4, last4[1:]):
+        if not 75 <= (date.fromisoformat(b) - date.fromisoformat(a)).days <= 105:
+            return None
+    ttm = sum(q[e] for e in last4)
+    d_end = date.fromisoformat(end)
+    prev_end = next((e for e in reversed(ends[:i - 2])
+                     if 355 <= (d_end - date.fromisoformat(e)).days <= 372), None)
+    prev = ttm_stats(q, prev_end) if prev_end else None
+    yoy = None
+    if prev and prev["ttm"] and prev["ttm"] > 0:
+        yoy = round((ttm / prev["ttm"] - 1) * 100, 1)
+    return {"end": end, "ttm": ttm, "prev_ttm": prev["ttm"] if prev else None, "yoy": yoy}
+
+
+def sec_fetch_quarters(cik: str, concept: str) -> dict[str, float]:
+    url = f"https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/us-gaap/{concept}.json"
+    doc = json.loads(http_get(url, headers=SEC_UA).decode("utf-8", "replace"))
+    return quarterly_from_facts(doc)
+
+
+def fetch_cloud_capex() -> dict:
+    """五大云厂 TTM 资本开支 / 经营现金流 / 自由现金流（季频，SEC XBRL）。"""
+    rows, errs = [], []
+    capex_cur = capex_prev = cfo_cur = fcf_cur = fcf_prev = 0.0
+    n_capex_prev = n_fcf_prev = n_fcf = 0
+    for c in CLOUD_CAPEX:
+        try:
+            cq = sec_fetch_quarters(c["cik"], c["capex"])
+            fq = sec_fetch_quarters(c["cik"], CFO_CONCEPT)
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"{c['ticker']}: {str(e)[:80]}")
+            continue
+        cs = ttm_stats(cq)
+        if not cs:
+            errs.append(f"{c['ticker']}: 资本开支季序列不足 4 季")
+            continue
+        fs = ttm_stats(fq, cs["end"])
+        capex_bn = round(cs["ttm"] / 1e9, 1)
+        capex_prev_bn = round(cs["prev_ttm"] / 1e9, 1) if cs.get("prev_ttm") is not None else None
+        cfo_bn = round(fs["ttm"] / 1e9, 1) if fs else None
+        fcf_bn = round((fs["ttm"] - cs["ttm"]) / 1e9, 1) if fs else None
+        fcf_prev_bn = (round((fs["prev_ttm"] - cs["prev_ttm"]) / 1e9, 1)
+                       if (fs and cs.get("prev_ttm") is not None and fs.get("prev_ttm") is not None) else None)
+        # FCF 用绝对变化（$bn）而非同比%：基数小或由正转负时百分比会失真（AMZN 曾算成 −542%）
+        fcf_chg_bn = (round(fcf_bn - fcf_prev_bn, 1)
+                      if (fcf_bn is not None and fcf_prev_bn is not None) else None)
+        rows.append({"ticker": c["ticker"], "name": c["name"], "period": cs["end"],
+                     "capex_bn": capex_bn, "capex_yoy_pct": cs["yoy"],
+                     "cfo_bn": cfo_bn, "fcf_bn": fcf_bn, "fcf_chg_bn": fcf_chg_bn})
+        capex_cur += capex_bn
+        cfo_cur += cfo_bn or 0.0
+        if capex_prev_bn is not None:
+            capex_prev += capex_prev_bn
+            n_capex_prev += 1
+        if fcf_bn is not None:
+            fcf_cur += fcf_bn
+            n_fcf += 1
+        if fcf_bn is not None and fcf_prev_bn is not None:
+            fcf_prev += fcf_prev_bn
+            n_fcf_prev += 1
+    total = {
+        "n": len(rows), "n_yoy": n_capex_prev,
+        "capex_bn": round(capex_cur, 1),
+        "capex_yoy_pct": (round((capex_cur / capex_prev - 1) * 100, 1)
+                          if n_capex_prev and capex_prev > 0 else None),
+        "cfo_bn": round(cfo_cur, 1) if rows else None,
+        "fcf_bn": round(fcf_cur, 1) if n_fcf else None,
+        "fcf_chg_bn": (round(fcf_cur - fcf_prev, 1)
+                       if n_fcf_prev and n_fcf_prev == n_fcf else None),
+        "negative_fcf_count": sum(1 for r in rows if r.get("fcf_bn") is not None and r["fcf_bn"] < 0),
+    }
+    return {"as_of": max((r["period"] for r in rows), default=None),
+            "companies": rows, "total": total, "errors": errs}
+
+
+def _basket_stats(series: dict[str, list[tuple[str, float]]], tickers: list[str],
+                  spx20: float | None) -> dict:
+    blocks = [ticker_block(series.get(s, []), spx20) for s in tickers]
+
+    def avg(k: str):
+        vs = [b[k] for b in blocks if b.get(k) is not None]
+        return round(sum(vs) / len(vs), 2) if vs else None
+
+    return {"n": len(tickers), "d5": avg("d5"), "d20": avg("d20"), "rs20": avg("rs20")}
+
+
+def drawdown_from_high(series: list[tuple[str, float]], lookback: int = 252) -> dict | None:
+    if not series:
+        return None
+    hi_d, hi = max(series[-lookback:], key=lambda x: x[1])
+    last = series[-1][1]
+    return {"last": round(last, 2), "high": round(hi, 2), "high_date": hi_d,
+            "dd_pct": round((last / hi - 1) * 100, 1) if hi else None}
+
+
+def build_ai_value_chain(series: dict[str, list[tuple[str, float]]], spx20: float | None,
+                         cloud_capex: dict | None = None) -> dict:
+    """AI 产业链景气跟踪（《AI年度回顾与展望：从狂欢到算账》的可数据化部分）。
+
+    只组合已取到的价格与已抓取的 SEC 季频数据，不发请求，便于测试。
+    """
+    semis = [s for s, _ in AI_THEMES["semis"][1]]
+    infra = [s for s, _ in AI_THEMES["infra"][1]]
+    apps = [s for s, _ in AI_THEMES["cloud"][1]]
+    hw = _basket_stats(series, semis + infra, spx20)
+    ap = _basket_stats(series, apps, spx20)
+    cy = _basket_stats(series, [s for s, _ in AI_CYBER], spx20)
+
+    def diff(a, b):
+        return round(a - b, 2) if (a is not None and b is not None) else None
+
+    cyber_members = []
+    for s, n in AI_CYBER:
+        b = ticker_block(series.get(s, []), spx20)
+        cyber_members.append({"ticker": s, "name": n, "d5": b["d5"], "d20": b["d20"], "rs20": b["rs20"]})
+    mu = ticker_block(series.get("MU", []), spx20)
+    smh = ticker_block(series.get("SMH", []), spx20)
+
+    return {
+        "rotation": {
+            "hardware": hw, "apps": ap, "cyber": cy,
+            "apps_minus_hardware_20": diff(ap["d20"], hw["d20"]),
+            "cyber_minus_apps_20": diff(cy["d20"], ap["d20"]),
+            "cyber_members": cyber_members,
+            "note": "硬件 = AI半导体 7 + 基建电力 6 等权；应用 = AI云与软件 6 等权；网安 6 只等权。"
+                    "差值按 20 日涨跌相减（= RS20 差），正值 = 前者跑赢后者。",
+        },
+        "cost": {
+            "mu": {"d5": mu["d5"], "d20": mu["d20"], "rs20": mu["rs20"], "d60": mu["d60"]},
+            "smh": {"d5": smh["d5"], "d20": smh["d20"], "rs20": smh["rs20"], "d60": smh["d60"]},
+            "mu_minus_smh_20": diff(mu["d20"], smh["d20"]),
+            "note": "存储通胀代理：MU 相对 SMH 的 20 日收益差。无免费 DRAM 现货价，"
+                    "不能量化「存储涨价占资本开支增量比例」；存储毛利率需季报另算。",
+        },
+        "drawdown": {k: drawdown_from_high(series.get(s, []))
+                     for k, s in (("sox", "^SOX"), ("smh", "SMH"), ("nvda", "NVDA"))},
+        "capex": cloud_capex,
+        "gaps": list(AI_CHAIN_GAPS),
+    }
 
 # ---------------------------------------------------------------- 财政部
 # 2026-12-04：CSV 导出端点（daily-treasury-rates.csv/{year}/all?type=...）整体 404，
@@ -2437,6 +2663,7 @@ def main() -> int:
                    + [s for s, _ in SECTORS] + [s for s, _ in MAG7] + LIQ_TICKERS
                    + [t for _, members in WATCHLIST.values() for t, _ in members]
                    + [s for _, members in AI_THEMES.values() for s, _ in members]
+                   + [s for s, _ in AI_CYBER] + ["^SOX"]
                    + ETF_RATIO_TICKERS)
     for sym in sorted(set(all_tickers)):
         series[sym] = yahoo_daily(sym)
@@ -2545,6 +2772,16 @@ def main() -> int:
             "up20_count": up, "member_count": len(members),
         })
     themes.sort(key=lambda t: (t["d5"] is None, -(t["d5"] or 0)))
+
+    # AI 产业链景气跟踪（2026-12-23）：SEC 季频抓取失败不阻塞主流程，降级为 capex=null
+    cloud_capex = None
+    try:
+        cloud_capex = fetch_cloud_capex()
+        if cloud_capex.get("errors"):
+            notes.append("AI 产业链：SEC 部分云厂取数失败 → " + "；".join(cloud_capex["errors"]))
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"AI 产业链：SEC 云厂资本开支抓取失败（{str(e)[:80]}）")
+    ai_value_chain = build_ai_value_chain(series, spx20, cloud_capex)
 
     print("[5/6] 美元流动性 + 风险偏好…", flush=True)
     liquidity = fetch_liquidity(dict(series), series)
@@ -2732,6 +2969,7 @@ def main() -> int:
         "market": {"indices": indices, "cross": cross},
         "sectors": {"grid": sector_grid, "roll": sector_roll},
         "ai_tech": {"mag7": mag7, "stocks": ai_stocks, "themes": themes},
+        "ai_value_chain": ai_value_chain,
         "liquidity": liquidity,
         "structure": structure,
         "breadth": breadth,
