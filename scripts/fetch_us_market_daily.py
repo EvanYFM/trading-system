@@ -327,6 +327,20 @@ def ticker_block(series: list[tuple[str, float]], spx20: float | None, spark: in
         block["spark"] = [round(v, 2) for _, v in series[-spark:]]
     return block
 
+
+def build_ai_stocks(series: dict[str, list[tuple[str, float]]],
+                    spx20: float | None) -> list[dict]:
+    """AI 主题展示列表（2026-12-23 恢复全部 19 只成员）。
+
+    12-04 曾精简为「每主题 1 只龙头」，但龙头不代表主题：12-22 半导体等权 20 日
+    +4.72%，唯一展示的 NVDA 却是 −18.25%。恢复全部成员、按主题分节展示；
+    lead 仍标 AI_THEMES 首只（前端显示 ★），仅作龙头标注，不再隐藏其余成员。
+    """
+    return [{"ticker": s, "name": n, "theme": theme_key, "lead": i == 0,
+             **ticker_block(series.get(s, []), spx20)}
+            for theme_key, (_, members) in AI_THEMES.items()
+            for i, (s, n) in enumerate(members)]
+
 # ---------------------------------------------------------------- 财政部
 # 2026-12-04：CSV 导出端点（daily-treasury-rates.csv/{year}/all?type=...）整体 404，
 # 但同一站点的 **XML feed 仍可用**（年度 357KB / 月度 5.3KB，实测 200）。
@@ -2513,13 +2527,10 @@ def main() -> int:
     print("[4/6] 七巨头与 AI 科技股…", flush=True)
     mag7 = [{"ticker": s, "name": n, **ticker_block(series.get(s, []), spx20, spark=20)}
             for s, n in MAG7]
-    # 2026-12-04：展示列表精简为「每个细分领域 1 只龙头」，取成员表首只。
-    # **只精简展示，不改口径**：themes 的 d5/d20/up20_count 与离散度池仍用全部成员，
-    # 否则「AI 等权篮子」会退化成单只股票的涨跌。
-    # 想换龙头就调 AI_THEMES 里该主题的成员顺序（首只即展示位）。
-    ai_stocks = [{"ticker": s, "name": n, "theme": theme_key, "lead": True,
-                  **ticker_block(series.get(s, []), spx20)}
-                 for theme_key, (_, members) in AI_THEMES.items() for s, n in members[:1]]
+    # 2026-12-23：恢复展示全部 19 只（12-04 曾精简为每主题 1 只龙头）。
+    # 前端按主题分四节显示，节头带主题等权读数；lead 仍标 AI_THEMES 首只（★），
+    # 只作龙头标注，不隐藏成员。themes 等权与离散度池口径不变。
+    ai_stocks = build_ai_stocks(series, spx20)
     themes = []
     for theme_key, (theme_name, members) in AI_THEMES.items():
         blocks = [ticker_block(series.get(s, []), spx20) for s, _ in members]

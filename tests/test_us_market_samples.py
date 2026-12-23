@@ -169,5 +169,35 @@ class OilFlowSeriesTests(unittest.TestCase):
             self.assertIn(k, us.EIA_ALL)
 
 
+class AiDisplayStocksTests(unittest.TestCase):
+    """2026-12-23：恢复展示全部 19 只 AI 成员（按主题分节，lead 只标首只）。"""
+
+    def setUp(self):
+        syms = [s for _, m in us.AI_THEMES.values() for s, _ in m]
+        series = {s: mk(1.0, days=61) for s in syms}
+        self.rows = us.build_ai_stocks(series, 0.0)
+
+    def test_all_members_listed_once(self):
+        self.assertEqual(len(self.rows), 19)
+        expected = [s for _, m in us.AI_THEMES.values() for s, _ in m]
+        self.assertEqual([r["ticker"] for r in self.rows], expected)
+        self.assertEqual(len({r["ticker"] for r in self.rows}), 19)
+
+    def test_lead_marks_first_member_of_each_theme(self):
+        leads = [r["ticker"] for r in self.rows if r["lead"]]
+        self.assertEqual(leads, ["NVDA", "MSFT", "ANET"])
+        for theme, (_, members) in us.AI_THEMES.items():
+            first = next(r for r in self.rows if r["theme"] == theme)
+            self.assertEqual(first["ticker"], members[0][0])
+            self.assertTrue(first["lead"])
+            self.assertEqual(sum(1 for r in self.rows if r["theme"] == theme and r["lead"]), 1)
+
+    def test_rows_carry_theme_and_quote_fields(self):
+        for r in self.rows:
+            self.assertIn(r["theme"], us.AI_THEMES)
+            for k in ("d1", "d5", "d20", "d60", "rs20", "price"):
+                self.assertIn(k, r)
+
+
 if __name__ == "__main__":
     unittest.main()
