@@ -665,6 +665,55 @@ STD-002（Macro 注册表 7 项源）——本站的 SP500 广度、SOFR 等为�
   改为 `rmt >= end or rmt_et.hour >= 16` 并加 1 条测试。**手动回填请避开北京 17:00–21:30（美股盘前）。**
 - 新增 16 条 AI 产业链测试（另 asof 1 条）。
 
+### 4f.25 回调观察与信号验证（快照 `pullback` 段，2026-12-24 新增）
+
+由 `scripts/build_us_pullback_desk.py` 构建、在 `fetch_us_market_daily.py` `[6/6]` 阶段挂载（`checklist` 之后），
+并在前端 `us-market/index.html` 第 **⑪ 回调观察与信号验证** 区块展示（原「每日研判」顺延为 ⑫）。
+首日对 20261223 用 `scripts/attach_us_pullback_desk.py` 增量挂载（`revisions` 记 `kind=patch`，不改 `first/` 与 `calls`）。
+
+**子块与数据源**：
+- `valuation_dj`（①）：雪球蛋卷 `danjuanfunds.com/djapi/index_eva/dj?day=today` 取 `SP500` / `NDX` 的
+  PE-TTM、`pe_percentile`（源端 10 年分位）、PB 及分位、ROE、股息率；周线 PE 曲线（`pe_history/{code}?day=all`，
+  最近 260 点）与官方 30/50/70 分位参考线（`horizontal_lines`）。五档按分位（百分数 0–100）划分：
+  `<10 极低 / 10–30 较低 / 30–70 适中 / 70–90 较高 / ≥90 极高`。
+  **红线**：与 multpl 的 `valuation` 是两套口径，**不覆盖原字段、不混算分位、不拼同一曲线**；
+  `erp_vs_real_dj = 100/PE_dj − rates.real10`（单位 pp），不与 multpl 的 `erp_vs_real` 混称。
+  时间戳 `ts` 按北京时区（UTC+8）转日期，并强制过滤 `> trade_date` 的点。
+- `put_call`（②）与 Put/Call 源日期修复：
+  - 旧 `fetch_put_call()` 只正则抓数值、不读日期，导致 07:00（美东 18:00，CBOE 尚未更新收盘统计）拿到前一日值：
+    20261215 重复 12-14 的 1.01、20261218 重复 12-17 的 0.73、20261222 记 0.76（实为 12-21 值，12-22 实为 0.89）。
+    **已发布历史快照不追溯改写**；自 20261224 起 `liquidity.vol.put_call` 新增 `date`（页面 `selectedDate`）与 `stale`。
+  - `pullback.put_call` 解析 HTML 表格（优先）或 RSC 转义 JSON + `selectedDate`，并用官方参数 `?dt=YYYY-MM-DD`
+    补齐缺失交易日（**严格校验返回 `selectedDate == 请求 dt`**，不等则拒绝写入，绝不把别日塞进该日键）。
+  - `hist` 以「日期→total」字典持久化续用（存最近 260 点）：源端滞后时重复值只更新其真实日期、**不会重复计入均线**。
+  - 指标：`ma10`（最近 10 个真实日期观测均值，`ma10_as_of` 标截至日）、StockCharts 默认阈值 `0.80/0.95` 区间 `zone`
+    （`极低区/常规区间/极高区/数据未齐`），以及近 `window_n` 个 MA 值的 P10/P90（`ref.p10/p90`；
+    `window_n < 20` 时 P10/P90 留 `null`，满 252 个后按滚动 252 窗口）。
+- `vol`（③）：`VXN` 用 CBOE `VXN_History.csv` 的 `CLOSE` 列（若 <1261 点退回 Yahoo `^VXN` 10y），`VIX` 同理；
+  `pct5y` 为**前 1260 个交易日（不含当日）**中 `<= 当前值` 的比例；四档分界 VIX `20/25/30`、VXN `25/30/35`；
+  `vxn_minus_vix` 仅在两者**同日**时计算，否则 `null`。
+- `position`（⑦⑧⑨）：取 Yahoo `^GSPC` / `^NDX` **10 年日线**（截断 `<= trade_date`）本地计算：
+  - `dd_52w_pct`：近 252 根（含当日）高点回撤幅度（%），正数表示距高点下跌百分比（须满 252 根，否则 `null`）；
+  - `dd_sample_high_pct`：10 年样本窗口高点回撤（`sample_span` 标明起止日期，**不宣称历史最高价**）；
+  - `ema200_d` / `ema200_w`：标准 EMA（前 N 根 SMA 作种子，`alpha=2/(N+1)`）；周线 EMA 中未完结周取当日最新收盘，
+    具有逐日前缀不变性（无前视）；`bias_*_pct` 为乖离率（正=高于 EMA），信号条件里的 `below_*` 为下方幅度（`-bias`）；
+  - `rsi14`：Wilder RSI(14)，`rsi_cross_up` 为「上穿」事件（昨日 `< level` 且今日 `>= level`），与「低于阈值」区分。
+- `watch_rules`（⑪）：双条件 `>=` 同时达标（恐慌：分位 ≥90 且回撤 ≥10；深度恐慌：≥97 且 ≥20，深度两门槛均高于恐慌），
+  SPX 配 VIX、NDX 配 VXN；任一输入缺失 → `status = "no_data"`（数据未齐，**不当作未触发**）。
+- `signals` 与 `backtest`（方法论吸收）：
+  - 条件库 `catalog` 14 项（无 CNN）；标记 `backtestable=true` 的 9 项有 10 年日频历史。默认组合 `default_combo`
+    三选二（`mode="any", min=2`：VIX >30、VXN >35、回撤 ≥10%），与回测预设 `default_combo` 1:1 同源。
+  - 三态 `met / unmet / no_data`：**任一启用条件为 `no_data` → 当日整体 `no_data`（暂停信号判定）**。
+  - 回测窗口统一从 `signal_start`（预热 1260 日后首个交易日）起算（预热历史只用于算指标，不在窗口外产生信号）。
+  - 触发去重：`no_data` 日跳过且不中断连续段，`unmet` 日结束连续段，连续 `met` 只计首日。
+  - 收益：对 SPX / NDX 收盘价分别计算 21/63/126/252 交易日涨跌（不含分红、税费、成本）；**未满期计入 `pending_n`**，
+    不进 `n / win_pct / avg_pct / median_pct`（`n + pending_n + invalid_n == n_triggers` 恒成立）。
+  - 最大续跌 `max_dd_1y`：触发后 252 个交易日最低收盘相对入场收盘的跌幅幅度（%），只对满 252 日窗口样本统计（`max_dd_1y.n`）。
+- 工程护栏（耗时与降级）：
+  - 所有外部抓取并发执行且设硬超时（`fut.result(timeout=…)` + `shutdown(wait=False)`，不让挂死线程拖住主管线）；
+    Put/Call `?dt` 补抓带 `pc_max_fetch`（日更默认 8）与 `pc_time_budget_sec`（默认 35s）预算，未完成部分下次增量续补。
+  - 模块整体异常只写 notes 并令本段「—」，不阻塞主快照与发布；回放模式 `valuation_dj` 留空（防实时截面污染）。
+
 ## 5. 已知工程坑
 
 0. **期货连续合约换月会污染相邻快照价差**：CL=F/GC=F 换月时，两日收盘价差会包含合约切换，不等于当日涨跌。
@@ -996,3 +1045,6 @@ cd "C:/Users/29266/WorkBuddy/已有网站优化/trading-system-fresh" && \
 - [ ] 本地 `python -m http.server` 预览：charts ≥ 6 渲染、无空白模块、红涨绿跌
 - [ ] 线上 `us-market/data/dashboard-meta.json` latestDate = 美东最近交易日
 - [ ] `data:` 提交 CI（guard-data-publish）success
+- [ ] 新快照含 `pullback` 段：`valuation_dj` 各读数 `date ≤ date_display`（为 null 须 notes 有降级说明）；
+      `put_call.ma10` 非 null（或 `n_days ≥ 10`），`put_call.source_date ≤ date_display`，`stale` 与日期差一致；
+      `signals.current` 各 `no_data` 项 `value` 为 null、`met/unmet` 项 `value` 非 null；前端 ⑪ 区块可正常渲染（旧快照无 `pullback` 时显示提示而不报错）

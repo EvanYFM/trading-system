@@ -2270,22 +2270,20 @@ def fetch_cboe_history(name: str) -> list[tuple[str, float]]:
         return []
 
 def fetch_put_call() -> dict | None:
-    """CBOE 每日市场统计页内嵌 JSON → 总/指数/股票 Put-Call Ratio。
-    页面为 SSR 渲染，正则抓取；结构变化时返回 None（前端显示「—」）。
-    回放时该页只有当日读数，无法取历史日 → 返回 None（宁缺不造）。"""
+    """CBOE 每日市场统计页 → 总/指数/股票 Put-Call Ratio + 源日期 selectedDate。
+    2026-12-24 修复：旧实现不读页面日期，07:00（美东 18:00）运行时经常拿到前一交易日缓存值
+    却当作当日值写入快照（20261215/20261218 出现跨日重复、20261222 记到 0.76 实为 12-21 值）。
+    现解析 SSR 内嵌 selectedDate，调用方据其标记 stale，不跨日冒充当日。
+    回放模式保持原契约返回 None（宁缺不造）。"""
     if AS_OF and AS_OF != datetime.now(CN_TZ).strftime("%Y-%m-%d"):
         return None
     try:
+        from build_us_pullback_desk import parse_cboe_pc_html
         html = http_get("https://www.cboe.com/us/options/market_statistics/daily/").decode("utf-8", "replace")
-        import re
-        def grab(label: str) -> float | None:
-            m = re.search(label + r".{0,60}?([0-9]+\.[0-9]+)", html)
-            return float(m.group(1)) if m else None
-        total = grab("TOTAL PUT/CALL RATIO")
-        if total is None:
+        pc = parse_cboe_pc_html(html)
+        if pc.get("total") is None:
             return None
-        return {"total": total, "index": grab("INDEX PUT/CALL RATIO"),
-                "equity": grab("EQUITY PUT/CALL RATIO")}
+        return pc
     except Exception as e:  # noqa: BLE001
         print(f"  [warn] CBOE put/call: {e}", flush=True)
         return None
@@ -2993,6 +2991,42 @@ def main() -> int:
         snapshot["checklist"] = build_dual_checklist(snapshot)
     except Exception as e:  # noqa: BLE001
         notes.append(f"双向清单：{e}")
+
+    # 回调观察与信号验证（2026-12-24）：估值蛋卷独立口径、回撤/EMA/RSI、VXN、Put/Call 10 日均值与源日期校验、
+    # 双条件观察规则与历史回测。失败只降级本模块子项并写 notes，不阻塞主快照。
+    try:
+        from build_us_pullback_desk import build_pullback_desk
+        prev_for_pb = None
+        try:
+            cand = [p for p in snap_dir.glob("*.json") if p.is_file() and p.stem < date_key]
+            if cand:
+                prev_for_pb = json.loads(max(cand, key=lambda p: p.stem).read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            prev_for_pb = None
+        pb_blk, pb_notes = build_pullback_desk(
+            trade_date=trade_date, breadth=breadth, rates_block=rates_block, liquidity=liquidity,
+            prev_pullback=(prev_for_pb or {}).get("pullback"),
+            live_pc=(liquidity.get("vol") or {}).get("put_call") if liquidity else None,
+            http_get=http_get, http_json=http_json, yahoo_daily=yahoo_daily,
+            fetch_cboe_history=fetch_cboe_history, as_of=AS_OF,
+            pc_max_fetch=8, pc_lookback_days=90,
+        )
+        snapshot["pullback"] = pb_blk
+        notes.extend(pb_notes)
+        # 把源日期与 10 日均值同步挂到流动性页原 Put/Call 字段旁，不覆盖原 total/index/equity 读数
+        live_pc_blk = (liquidity or {}).get("vol", {}).get("put_call")
+        if isinstance(live_pc_blk, dict) and isinstance(pb_blk.get("put_call"), dict):
+            pblock = pb_blk["put_call"]
+            src_d = live_pc_blk.get("date")
+            live_pc_blk["stale"] = bool(src_d and src_d < trade_date)
+            live_pc_blk["ma10"] = pblock.get("ma10")
+            live_pc_blk["ma10_as_of"] = pblock.get("ma10_as_of")
+            live_pc_blk["zone"] = pblock.get("zone")
+            if live_pc_blk["stale"]:
+                notes.append(f"流动性 Put/Call：页面源日期 {src_d} 早于报告交易日 {trade_date}，"
+                             "原页面读数已标 stale=true，10 日均值按真实日期序列另算")
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"回调观察模块：构建失败（{str(e)[:100]}），本段显示「—」")
 
     # 未来 14 天国债拍卖密度（2026-11-23，前瞻的一部分）：
     # 毛发行额，不含到期与短期国库券——对流动性是抽水方向，但不能当净供给读。
