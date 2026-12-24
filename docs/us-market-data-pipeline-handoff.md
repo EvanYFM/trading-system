@@ -57,10 +57,10 @@
 | 信用：高收益债利差 | FRED `BAMLH0A0HYM2` | 同上 | 失败 → 「—」 |
 | 波动：VIX / VIX3M / MOVE | Yahoo `^VIX` `^MOVE`；FRED `VXVCLS` | 同上 | 失败 → 「—」 |
 | 尾部风险：SKEW / VVIX | CBOE 全史 CSV（`cdn.cboe.com/.../SKEW_History.csv`、`VVIX_History.csv`，307 跳转，urllib 自动跟随） | 无需 | 失败 → 「—」 |
-| 期权情绪：Put/Call | CBOE 每日统计页内嵌 JSON（SSR HTML，正则抓取 TOTAL/INDEX/EQUITY） | 无需 | 页面改版 → 返回 None → 「—」并写 notes |
+| 期权情绪：Put/Call | CBOE 每日统计页 SSR HTML/RSC（解析 TOTAL/INDEX/EQUITY 与源日期 `selectedDate`；历史按 `?dt=` 补日期且校验同源日，见 §4f.25） | 无需 | 页面改版或 selectedDate 缺失 → 返回 None / 「—」并写 notes；源日期早于报告日记 `stale` |
 | 跨资产：铜金比 / USD/JPY / USDCNY | Yahoo `HG=F` ÷ `GC=F`；`JPY=X`；`CNY=X`（即 USD/CNY，`dp=4`、`invert=true`） | 无需 | 失败 → 「—」 |
 | 真实广度：S&P500 成分股日线 | Wikipedia `List_of_S%26P_500_companies`（wikitext，`{{NyseSymbol\\|X}}`/`{{NasdaqSymbol\\|X}}`）+ Yahoo 批量（8 并发，约 80s） | 无需 | 列表失败先读 `config/sp500_symbols.json` 缓存（上次成功抓取）；**无缓存才**回退 S&P100 近似并同步改写 `universe_label/universe_key`；个股失败剔除并记录 covered |
-| 估值：标普500 滚动 PE | multpl.com `s-p-500-pe-ratio/table/by-month`（HTML 表格） | 无需 | **双通道**（2026-11-25 起）：直连失败 → `r.jina.ai/<multpl url>` 文本代理读同一张月表，`transport="reader"`；两条都失败 → 「—」 |
+| 估值：`valuation` 字段＝标普500 滚动 PE（原口径保留） | multpl.com `s-p-500-pe-ratio/table/by-month`（HTML 表格）。**另**：`pullback.valuation_dj` 存独立日频雪球蛋卷估值（§4f.25），两者不混算、不替代 | 无需 | **双通道**（2026-11-25 起）：直连失败 → `r.jina.ai/<multpl url>` 文本代理读同一张月表，`transport="reader"`；两条都失败 → `valuation`「—」（蛋卷段独立降级判断） |
 | 通胀预期 / 实际利率 | FRED `T10YIE` / `DFII10` / `DGS10`（日频，取 1500 条≈5.8 年） | FRED key | 失败 → 该图空白 |
 | CPI 同比 | FRED `CPIAUCSL`（月度，40 期算同比） | FRED key | 同上 |
 | 油/金/标普 5 年 | Yahoo `CL=F` `GC=F` `^GSPC`（range=5y） | 无需 | 同上 |
@@ -115,7 +115,7 @@
 - `events.{window[2],items[{date,type,label,detail,time}],note}`；`type ∈ {fomc, auction, macro, earnings}`
   - 宏观/财报来自 Nasdaq 日历（含**市场一致预期**），拍卖来自 TreasuryDirect（无拍卖日时退化为发行日，label 会写「发行」），FOMC 来自美联储官网
   - 仅保留未来事件，最多 60 条
-- `liquidity.{as_of,funding{sofr{value,date,chg20_bp},effr,iorb,sofr_iorb_bp},balances{walcl,tga,rrp,reserves,net_liquidity_bn,net_liquidity_hist[],dates{},note},credit{hy_oas,hy_oas_chg20,date},vol{move,vix,vix_date,vix3m,vix3m_date,vix3m_src,term,term_note,skew,skew_date,vvix,vvix_date,put_call{total,index,equity}},cross_asset[],ratios[],styles[],rotation{...}}`
+- `liquidity.{as_of,funding{sofr{value,date,chg20_bp},effr,iorb,sofr_iorb_bp},balances{walcl,tga,rrp,reserves,net_liquidity_bn,net_liquidity_hist[],dates{},note},credit{hy_oas,hy_oas_chg20,date},vol{move,vix,vix_date,vix3m,vix3m_date,vix3m_src,term,term_note,skew,skew_date,vvix,vvix_date,put_call{total,index,equity,date,stale,ma10,ma10_as_of,zone}},cross_asset[],ratios[],styles[],rotation{...}}`
   - `vol.term` 仅在 VIX 与 VIX3M **同一交易日**时计算（优先 Yahoo 同日 ^VIX3M，回退 FRED VXVCLS 并带各自日期）；日期不一致时 `term=null` + `term_note`，**禁止据此判断期限结构**
   - `balances.dates` 记录 WALCL/TGA/RRP/准备金各自时点；`balances.note` 声明「代理指标，非银行准备金、非股市资金流」
   - `cross_asset`：copper_gold（`HG/GC×1000`，上行=增长/再通胀）、usdjpy（`JPY=X`，急跌=套息平仓）
