@@ -38,6 +38,11 @@ STAGE_LABELS = ["宣涨定价", "开舱验证", "成交验证", "装载验证", 
 CAPACITY_LEVELS = {"宽松", "正常", "紧张"}
 
 SSE_SCFIS_URL = "https://www.sse.net.cn/index/singleIndex?indexType=scfis"
+
+# 观察池合约过滤规则（2026-12-25 用户指定）
+EC_MIN_DAYS_TO_LTD = 10          # 距最后交易日 < 10 个自然日剔除（现金交割末段价格向已锁定指数收敛，噪音大）
+EC_MIN_TURNOVER_WAN = 5000.0     # 报告日成交额 < 5,000 万元（0.5 亿元）剔除（成交额字段单位为万元）
+EC_NON_CORE_MONTHS = {5, 7, 9, 11}  # 05/07/09/11 非传统主力月份（传统主力在 01 与偶数月，重点看 01/03/04）
 SSE_SCFI_URL = "https://www.sse.net.cn/index/singleIndex?indexType=scfi"
 SSE_GCSP_URL = "https://www.sse.net.cn/index/singleIndex?indexType=gcspi"
 DREWRY_CANCELLED_URL = (
@@ -444,6 +449,31 @@ def build_spring_samples(series: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------- 主入口
 
 
+def _contract_month(contract: str) -> int | None:
+    digits = "".join(ch for ch in (contract or "") if ch.isdigit())
+    if len(digits) >= 4:
+        return int(digits[-2:])
+    return None
+
+
+def ec_contract_exclusion_reasons(row: dict) -> list[str]:
+    """返回该合约被剔除的全部原因；空列表表示进入观察池。
+
+    成交额缺失（None）时不在成交额维度误杀合约（防上游字段抖动剔除活跃合约），由上层写入 dataQuality。
+    """
+    reasons: list[str] = []
+    days = row.get("daysToDelivery")
+    if days is not None and days < EC_MIN_DAYS_TO_LTD:
+        reasons.append(f"距最后交易日仅 {days} 天（<{EC_MIN_DAYS_TO_LTD} 个自然日）")
+    month = _contract_month(row.get("contract"))
+    if month in EC_NON_CORE_MONTHS:
+        reasons.append(f"{month:02d} 月为非传统主力合约月份（剔除 05/07/09/11，主看 01/03/04）")
+    turnover = row.get("turnoverWan")
+    if turnover is not None and turnover < EC_MIN_TURNOVER_WAN:
+        reasons.append(f"报告日成交额 {turnover:,.0f} 万元（<{EC_MIN_TURNOVER_WAN:,.0f} 万元）")
+    return reasons
+
+
 def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None) -> dict:
     """由原料数据与手录配置生成当日 EC 观察块（全部规则确定、可追溯、不写未来信息）。"""
     raw = raw or {}
@@ -656,6 +686,10 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
         ret5 = _ret_over_bars(bars, 5)
         ret10 = _ret_over_bars(bars, 10)
         vol = to_float(last.get("volume"))
+        turnover = to_float(last.get("turnover"))  # 万元（Fiona「成交额」原口径）
+        turnovers_5 = [to_float(b.get("turnover")) for b in bars[-5:]]
+        turnovers_5 = [t for t in turnovers_5 if t is not None]
+        turnover_avg5 = sum(turnovers_5) / len(turnovers_5) if turnovers_5 else None
         oi = to_float(last.get("openInterest"))
         oi_prev = to_float(bars[-2].get("openInterest")) if len(bars) >= 2 else None
         curve_raw.append({
@@ -671,6 +705,9 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
             "ret5Pct": ret5,
             "ret10Pct": ret10,
             "volume": vol,
+            "turnoverWan": turnover,
+            "turnoverYi": round(turnover / 10000.0, 2) if turnover is not None else None,
+            "turnoverAvg5Wan": round(turnover_avg5, 1) if turnover_avg5 is not None else None,
             "openInterest": oi,
             "oiChange1d": (oi - oi_prev) if (oi is not None and oi_prev is not None) else None,
             "settlementDates": t_dates,
@@ -683,13 +720,21 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
         })
 
     curve_raw.sort(key=lambda x: x["contract"])
-    main_by_oi = max((x for x in curve_raw if x["openInterest"]), key=lambda x: x["openInterest"], default=None)
-    main_by_vol = max((x for x in curve_raw if x["volume"]), key=lambda x: x["volume"], default=None)
+    for row in curve_raw:
+        row["excludeReasons"] = ec_contract_exclusion_reasons(row)
+    curve = [r for r in curve_raw if not r["excludeReasons"]]
+    excluded_contracts = [r for r in curve_raw if r["excludeReasons"]]
+
+    main_by_oi = max((x for x in curve if x["openInterest"]), key=lambda x: x["openInterest"], default=None)
+    main_by_vol = max((x for x in curve if x["volume"]), key=lambda x: x["volume"], default=None)
     main_contract = (main_by_oi or main_by_vol or {}).get("contract")
-    front = curve_raw[0] if curve_raw else None
+    front = curve[0] if curve else None
     front_ret5 = front["ret5Pct"] if front else None
 
-    for row in curve_raw:
+    if any(r.get("turnoverWan") is None for r in curve):
+        data_quality.append("观察池部分合约缺少「成交额」字段，本次未对这些合约执行 5,000 万元成交额门槛，显示为 —。")
+
+    for row in curve:
         row["isMain"] = row["contract"] == main_contract
         row["mainByOi"] = row["isMain"]
         row["mainByVolume"] = bool(main_by_vol and row["contract"] == main_by_vol["contract"])
@@ -700,11 +745,10 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
 
     # 跨期价差：首两组相邻主力候选（如 01-03、03-04）+ 近月减最远活跃月
     spreads = []
-    key_contracts = [c for c in curve_raw if (c["openInterest"] or 0) >= 300]
     focus_pairs = []
-    # 01-03 / 03-04 等相邻合约价差 + 首合约对主力/远月
-    for i in range(min(len(curve_raw), 4) - 1):
-        focus_pairs.append((curve_raw[i], curve_raw[i + 1]))
+    # 观察池相邻合约价差（当前即 01-03、03-04）+ 首合约对主力/远月
+    for i in range(min(len(curve), 4) - 1):
+        focus_pairs.append((curve[i], curve[i + 1]))
     if front and main_by_oi and front["contract"] != main_by_oi["contract"]:
         focus_pairs.insert(0, (front, main_by_oi))
     seen_pair = set()
@@ -871,7 +915,7 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
             add_rule("short", 2, f"手录欧线装载率 {lf:.0f}%（满载水平）：装载环节配合涨价", "装载率跌破 90%（手录更新）")
 
     # 逐合约风险计算
-    for row in curve_raw:
+    for row in curve:
         long_ev, short_ev, long_f, short_f = [], [], [], []
         lscore = sscore = 0
         is_near_delivery = row["weeksToDelivery"] is not None and row["weeksToDelivery"] <= 9
@@ -1044,9 +1088,9 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
     }
 
     # 汇总风险：取各合约最大分与主力合约读数
-    main_row = next((r for r in curve_raw if r["isMain"]), curve_raw[0] if curve_raw else None)
-    overall_l = max((r["longRisk"]["score"] for r in curve_raw), default=0)
-    overall_s = max((r["shortRisk"]["score"] for r in curve_raw), default=0)
+    main_row = next((r for r in curve if r["isMain"]), curve[0] if curve else None)
+    overall_l = max((r["longRisk"]["score"] for r in curve), default=0)
+    overall_s = max((r["shortRisk"]["score"] for r in curve), default=0)
     risk_summary = {
         "longLevel": _risk_level(overall_l),
         "shortLevel": _risk_level(overall_s),
@@ -1064,7 +1108,8 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
     live_raw = raw.get("live") or {}
     live_date_iso = iso_date(live_raw.get("date"))
     if live_date_iso and live_date_iso <= report_iso and live_raw.get("rows"):
-        live_block = live_raw
+        kept_codes = {r["contract"] for r in curve}
+        live_block = {**live_raw, "rows": [r for r in live_raw["rows"] if r.get("contract") in kept_codes]}
 
     # 与主站行情字段交叉核对（抓取 Fiona 主力接口拼接错误）
     main_check = raw.get("mainQuoteCrossCheck")
@@ -1132,7 +1177,14 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
                 "updatedAt": cap_manual.get("updatedAt"),
             },
         },
-        "curve": curve_raw,
+        "curve": curve,
+        "excludedContracts": excluded_contracts,
+        "universeFilter": {
+            "minDaysToLtd": EC_MIN_DAYS_TO_LTD,
+            "minTurnoverWan": EC_MIN_TURNOVER_WAN,
+            "excludedMonths": sorted(EC_NON_CORE_MONTHS),
+            "label": "观察池口径：距最后交易日 ≥ 10 个自然日；报告日成交额 ≥ 5,000 万元；月份限 01/02/03/04/06/08/10/12（剔除 05/07/09/11 非传统主力月）；重点观察 01 / 03 / 04。",
+        },
         "spreads": spreads,
         "live": live_block,
         "manual": manual_block,

@@ -348,6 +348,7 @@ def main() -> int:
                     "settle": to_float(pick(r, "结算价", "settlement")),
                     "prevSettle": to_float(pick(r, "前结算价", "prev_settlement")),
                     "volume": to_float(pick(r, "成交量", "volume")),
+                    "turnover": to_float(pick(r, "成交额", "total_turnover", "turnover")),
                     "openInterest": to_float(pick(r, "持仓量", "open_interest")),
                 })
             bars.sort(key=lambda b: b["date"])

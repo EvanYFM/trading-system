@@ -1546,3 +1546,8 @@ button.decision-signal { width: 100%; text-align: left; font: inherit; color: in
   .ec-manual-grid, .ec-local-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ec-risk-cols, .ec-notes-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.ec-excluded-box { margin-top: 12px; border: 1px solid var(--line); background: var(--paper-soft); }
+.ec-excluded-box > summary { cursor: pointer; padding: 9px 12px; color: var(--charcoal); font-size: 12px; }
+.ec-excluded-box .ec-table-wrap { margin-top: 0; padding: 0 10px 10px; }
+.ec-excluded-table td { color: var(--gray); font-size: 11px; white-space: normal; }

@@ -518,7 +518,7 @@ function renderEcObservation() {
       <div class="ec-head-card"><small>数据报告日 / 现货锚日期</small><strong>${escapeHtml(ec.asOf)} · SCFIS ${escapeHtml(s.date || "—")}</strong><p>${escapeHtml(ec.riskSummary?.headline || "")}</p></div>
       <div class="ec-head-card"><small>SCFIS 欧洲（点）</small><strong>${ecNum(s.value, 2)} <em class="${signClass(s.wowPct)}">${s.wowPct == null ? "—" : ecSignedPct(s.wowPct, 1)}</em></strong><p>${escapeHtml(s.turning || "—")} · 连续上行 ${s.streakUp ?? 0} 周 · 4周 ${s.ret4wPct == null ? "—" : ecSignedPct(s.ret4wPct, 1)}</p></div>
       <div class="ec-head-card"><small>春节窗口（${escapeHtml(ec.springFestival?.nextCny || "—")}）</small><strong>距春节 ${ec.springFestival?.daysToCny ?? "—"} 天（${ec.springFestival?.weeksToCny ?? "—"} 周）</strong><p>${escapeHtml(ec.springFestival?.windowLabel || "")}</p></div>
-      <div class="ec-head-card"><small>跨期与基差速读</small><strong>${escapeHtml(ec.curve?.find((c) => c.isMain)?.contract || "—")} 主力</strong><p>EC2612 交割进度与逐合约隐含预期见下方「盘面曲线与交割锚」</p></div>
+      <div class="ec-head-card"><small>跨期与基差速读</small><strong>${escapeHtml(ec.curve?.find((c) => c.isMain)?.contract || "—")} 主力</strong><p>${ec.curve?.[0] ? `近月观察合约 ${escapeHtml(ec.curve[0].contract)} 距最后交易日 ${ec.curve[0].daysToDelivery ?? "—"} 天；交割锁定与隐含预期见下方` : "观察池内暂无合约"}</p></div>
     </div>
     <p class="ec-note-line">${escapeHtml(ec.note || "")}</p>`;
 
@@ -543,7 +543,7 @@ function renderEcObservation() {
   /* 逐合约多空风险卡 */
   const sortedRisk = [...(ec.curve || [])].sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0) || String(a.contract).localeCompare(String(b.contract)));
   $("#ecRiskCards").innerHTML = sortedRisk.map((c) => `<article class="ec-risk-card">
-    <header><strong>${escapeHtml(c.contract)}${c.isMain ? " · 主力" : ""}</strong><span>交割 ${escapeHtml(c.lastTradingDate || "—")}（${c.weeksToDelivery ?? "—"} 周）</span></header>
+    <header><strong>${escapeHtml(c.contract)}${c.isMain ? " · 主力" : ""}</strong><span>交割 ${escapeHtml(c.lastTradingDate || "—")}（剩 ${c.daysToDelivery ?? "—"} 天）· 成交 ${c.turnoverYi != null ? `${c.turnoverYi.toFixed(2)} 亿` : "—"}</span></header>
     <div class="ec-risk-badges">${ecRiskBadge(c.longRisk, "多头")}${ecRiskBadge(c.shortRisk, "空头")}</div>
     <details class="ec-risk-detail" ${c.isMain ? "open" : ""}>
       <summary>展开支持证据与推翻条件</summary>
@@ -554,21 +554,24 @@ function renderEcObservation() {
     </details>
   </article>`).join("");
 
-  /* 盘面曲线与交割锚 */
-  $("#ecCurve").innerHTML = `<table class="instrument-table ec-table"><thead><tr><th>合约</th><th>最后交易日</th><th>收盘 / 收盘环比</th><th>5日 / 10日</th><th>成交量 / 持仓(日增减)</th><th>对 SCFIS 基差</th><th>交割指数锁定情况</th></tr></thead><tbody>${(ec.curve || []).map((c) => {
+  /* 盘面曲线与交割锚（仅观察池合约；被剔除合约附原因单独列出） */
+  const excludedEc = ec.excludedContracts || [];
+  const exclHtml = excludedEc.length ? `<details class="ec-excluded-box"><summary>已按口径剔除 ${excludedEc.length} 个合约（${excludedEc.map((x) => escapeHtml(x.contract)).join("、")}），点击查看原因</summary><div class="ec-table-wrap"><table class="instrument-table ec-table ec-excluded-table"><thead><tr><th>合约</th><th>最后交易日</th><th>成交额</th><th>剔除原因</th></tr></thead><tbody>${excludedEc.map((x) => `<tr><td><strong>${escapeHtml(x.contract)}</strong></td><td class="num">${escapeHtml(x.lastTradingDate || "—")}（剩 ${x.daysToDelivery ?? "—"} 天）</td><td class="num">${x.turnoverYi != null ? `${x.turnoverYi.toFixed(2)} 亿` : "—"}</td><td>${x.excludeReasons.map((r) => escapeHtml(r)).join("；")}</td></tr>`).join("")}</tbody></table></div></details>` : "";
+  $("#ecCurve").innerHTML = `<p class="ec-note-line">${escapeHtml(ec.universeFilter?.label || "")}</p><table class="instrument-table ec-table"><thead><tr><th>合约</th><th>最后交易日</th><th>成交额 / 5日均</th><th>收盘 / 收盘环比</th><th>5日 / 10日</th><th>成交量 / 持仓(日增减)</th><th>对 SCFIS 基差</th><th>交割指数锁定情况</th></tr></thead><tbody>${(ec.curve || []).map((c) => {
     const setl = c.knownCount > 0
       ? (c.pendingCount > 0 ? `已公布 ${c.knownCount}/3 期（均值 ${ecNum(c.knownMean, 1)}）<br>隐含未公布均值 <b>${ecNum(c.impliedRemainingMean, 1)}</b>（较最新 ${ecSignedPct(c.impliedVsLatestScfisPct, 1)}）` : `3 期已全部公布`)
       : `3 期均未公布（${(c.settlementDates || []).join(" / ").slice(5)}）<br>盘面即交割均值预期`;
     return `<tr class="${c.isMain ? "ec-main-row" : ""}">
       <td><strong>${escapeHtml(c.contract)}</strong>${c.isMain ? `<small class="ec-muted">持仓主力</small>` : ""}</td>
-      <td class="num">${escapeHtml(c.lastTradingDate || "—")}</td>
+      <td class="num">${escapeHtml(c.lastTradingDate || "—")}<br><small class="ec-muted">剩 ${c.daysToDelivery ?? "—"} 天</small></td>
+      <td class="num">${c.turnoverYi != null ? `${c.turnoverYi.toFixed(2)} 亿` : "—"}<br><small class="ec-muted">5日均 ${c.turnoverAvg5Wan != null ? `${(c.turnoverAvg5Wan / 10000).toFixed(2)} 亿` : "—"}</small></td>
       <td class="num">${ecNum(c.close, 1)}<br><small class="${signClass(c.ret1Pct)}">${c.ret1Pct == null ? "—" : ecSignedPct(c.ret1Pct, 2)}</small></td>
       <td class="num"><span class="${signClass(c.ret5Pct)}">${c.ret5Pct == null ? "—" : ecSignedPct(c.ret5Pct, 1)}</span> / <span class="${signClass(c.ret10Pct)}">${c.ret10Pct == null ? "—" : ecSignedPct(c.ret10Pct, 1)}</span></td>
       <td class="num">${c.volume == null ? "—" : ecNum(c.volume, 0)} / ${c.openInterest == null ? "—" : ecNum(c.openInterest, 0)}<br><small class="${signClass(c.oiChange1d)}">${c.oiChange1d == null ? "" : `${c.oiChange1d > 0 ? "+" : ""}${c.oiChange1d} 手`}</small></td>
       <td class="num ${signClass(c.premiumVsScfisPct)}">${c.basisVsScfis == null ? "—" : formatSigned(c.basisVsScfis, 1)}<br><small>${c.premiumVsScfisPct == null ? "" : ecSignedPct(c.premiumVsScfisPct, 1)}</small></td>
       <td class="ec-setl-cell">${setl}</td>
     </tr>`;
-  }).join("")}</tbody></table>`;
+  }).join("")}</tbody></table>${exclHtml}`;
 
   $("#ecSpreads").innerHTML = `<div class="ec-spread-chips">${(ec.spreads || []).map((sp) => `<div class="ec-spread-chip"><small>${escapeHtml(sp.pair)}</small><strong class="${signClass(sp.value)}">${sp.value > 0 ? "+" : ""}${ecNum(sp.value, 1)}</strong><span class="${signClass(sp.change5d)}">5日价差 ${sp.change5d == null ? "—" : `${sp.change5d > 0 ? "+" : ""}${ecNum(sp.change5d, 1)}`}</span></div>`).join("")}</div><p class="ec-note-line">${escapeHtml(ec.spreads?.[0]?.note || "")}（各合约收盘环比前收盘计算）</p>`;
 

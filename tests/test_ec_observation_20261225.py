@@ -1,5 +1,73 @@
 # -*- coding: utf-8 -*-
-"""欧线观察与 EC 风险引擎 + 主力行情标签错位守卫测试（2026-12-25）。
+"""欧线观察与 EC 风险引擎 + 主力行情标签错位守卫测试（2026-12-25）。class EcUniverseFilterTests(unittest.TestCase):
+    def full_pool_raw(self):
+        raw = base_raw()
+        raw["contracts"].extend([
+            make_contract("EC2705", 2248.5, "2027-05-31", turnover=404.05),
+            make_contract("EC2706", 2619.5, "2027-06-28", turnover=4105.76),
+            make_contract("EC2709", 2087.5, "2027-09-27", turnover=521.13),
+        ])
+        raw["contracts"][0]["bars"][-1]["turnover"] = 315.14  # EC2612
+        raw["live"]["rows"] = [
+            {"contract": "EC2703", "price": 2384.0, "changePct": -7.29},
+            {"contract": "EC2612", "price": 2860.0, "changePct": -0.2},
+        ]
+        return raw
+
+    def test_only_01_03_04_kept_with_reasons(self):
+        out = build_ec_observation(self.full_pool_raw(), "20261224")
+        self.assertEqual([c["contract"] for c in out["curve"]], ["EC2701", "EC2703", "EC2704"])
+        excl = {c["contract"]: c for c in out["excludedContracts"]}
+        self.assertEqual(set(excl), {"EC2612", "EC2705", "EC2706", "EC2709"})
+        # EC2612：同时触发临交割与成交额两条
+        self.assertTrue(any("距最后交易日仅 4 天" in r for r in excl["EC2612"]["excludeReasons"]))
+        self.assertTrue(any("成交额" in r for r in excl["EC2612"]["excludeReasons"]))
+        # EC2705 / EC2709：非传统主力月 + 成交额不足
+        self.assertTrue(any("非传统主力" in r for r in excl["EC2705"]["excludeReasons"]))
+        self.assertTrue(any("非传统主力" in r for r in excl["EC2709"]["excludeReasons"]))
+        # EC2706：偶数月不在非传统月名单里，但因成交额 4105.76 万 < 5000 万被剔除
+        self.assertFalse(any("非传统主力" in r for r in excl["EC2706"]["excludeReasons"]))
+        self.assertTrue(any("4,106 万元" in r for r in excl["EC2706"]["excludeReasons"]))
+        # 价差只含观察池合约对（01-03、03-04）
+        pairs = [sp["pair"] for sp in out["spreads"]]
+        self.assertIn("EC2701-EC2703", pairs)
+        self.assertIn("EC2703-EC2704", pairs)
+        self.assertTrue(all("2612" not in p and "2705" not in p and "2706" not in p for p in pairs))
+        # 被剔除合约不进入风险汇总主力判定与成交额字段
+        self.assertEqual(out["riskSummary"]["mainContract"], "EC2703")
+        c1 = next(c for c in out["curve"] if c["contract"] == "EC2701")
+        self.assertEqual(c1["turnoverYi"], 2.0)
+        self.assertEqual(c1["turnoverWan"], 20000.0)
+        # 盘中 chips 也只留观察池（若 live 未因日期被整体丢弃）
+        if out["live"]:
+            self.assertEqual([r["contract"] for r in out["live"]["rows"]], ["EC2703"])
+
+    def test_boundaries_exact_10_days_and_5000_wan_kept(self):
+        raw = base_raw()
+        # EC2612 最后交易日 2027-01-03：距 2026-12-24 恰 10 个自然日；成交额恰 5,000 万 → 保留
+        raw["contracts"][0]["lastTradingDate"] = "2027-01-03"
+        for b in raw["contracts"][0]["bars"]:
+            b["turnover"] = 5000.0
+        out = build_ec_observation(raw, "20261224")
+        self.assertIn("EC2612", [c["contract"] for c in out["curve"]])
+
+    def test_missing_turnover_not_excluded_and_noted(self):
+        raw = base_raw()
+        for b in raw["contracts"][1]["bars"]:  # EC2701
+            b["turnover"] = None
+        out = build_ec_observation(raw, "20261224")
+        self.assertIn("EC2701", [c["contract"] for c in out["curve"]])
+        self.assertTrue(any("缺少「成交额」字段" in q for q in out["dataQuality"]))
+
+    def test_turnover_recovers_to_5000_wan_06_can_reenter(self):
+        raw = self.full_pool_raw()
+        for b in raw["contracts"][-2]["bars"]:  # EC2706
+            b["turnover"] = 18000.0  # 1.8 亿成交额放大后重新入池
+        out = build_ec_observation(raw, "20261224")
+        self.assertIn("EC2706", [c["contract"] for c in out["curve"]])
+
+
+
 
 全部用合成数据，不访问网络、不依赖本机 data/ 文件，可在 CI 独立运行。
 """
@@ -61,14 +129,14 @@ def make_scfi_series(n=60, last_value=3049.0, last_wow_pct=2.7):
     return series
 
 
-def make_contract(code, close, ltd, prev_close=None, ret_series=None):
+def make_contract(code, close, ltd, prev_close=None, ret_series=None, turnover=20000.0):
     bars = []
     d = date.fromisoformat("2026-11-01")
     closes = ret_series or [close]
     for c in closes:
         while d.weekday() >= 5:
             d += timedelta(days=1)
-        bars.append({"date": d.isoformat(), "close": c, "prevSettle": (prev_close or c), "volume": 10000, "openInterest": 20000})
+        bars.append({"date": d.isoformat(), "close": c, "prevSettle": (prev_close or c), "volume": 10000, "turnover": turnover, "openInterest": 20000})
         d += timedelta(days=1)
     # 保证最后一根落在 report_date 2026-12-24
     if bars:
@@ -183,7 +251,8 @@ class RuleTests(unittest.TestCase):
 
     def test_implied_remaining_settlement(self):
         out = build_ec_observation(base_raw(), "20261224")
-        c2612 = next(c for c in out["curve"] if c["contract"] == "EC2612")
+        self.assertNotIn("EC2612", [c["contract"] for c in out["curve"]])  # 12-28 交割，剩 4 天 <10 天，已剔除
+        c2612 = next(c for c in out["excludedContracts"] if c["contract"] == "EC2612")
         self.assertEqual(c2612["knownCount"], 2)
         self.assertEqual(c2612["pendingCount"], 1)
         self.assertAlmostEqual(c2612["impliedRemainingMean"], round(3 * 2864.5 - 2497.00 - 2900.68, 1), places=1)
@@ -196,7 +265,7 @@ class RuleTests(unittest.TestCase):
         raw["contracts"][0]["bars"].append({"date": "2026-12-25", "close": 9999.0, "volume": 5, "openInterest": 5})
         out = build_ec_observation(raw, "20261224")
         self.assertEqual(out["scfis"]["date"], "2026-12-21")
-        c2612 = next(c for c in out["curve"] if c["contract"] == "EC2612")
+        c2612 = next(c for c in out["excludedContracts"] if c["contract"] == "EC2612")
         self.assertEqual(c2612["close"], 2864.5)
 
     def test_two_way_risks_and_falsify(self):
@@ -226,8 +295,12 @@ class RuleTests(unittest.TestCase):
         self.assertFalse(any("落地率" in t for c in out["curve"] for t in c["longRisk"]["evidence"]))
 
     def test_policy_window_applies_to_post_window_contracts_only(self):
-        out = build_ec_observation(base_raw(), "20261224")
-        c2612 = next(c for c in out["curve"] if c["contract"] == "EC2612")  # 12-28 交割，早于 12-31 窗口截止
+        # 报告日取 12-18（距 12-28 最后交易日 10 天，仍在观察池内；且 12-28 早于 12-31 窗口截止）
+        raw = base_raw()
+        raw["contracts"][0]["bars"][-1]["date"] = "2026-12-18"
+        out = build_ec_observation(raw, "20261218")
+        self.assertIn("EC2612", [c["contract"] for c in out["curve"]])
+        c2612 = next(c for c in out["curve"] if c["contract"] == "EC2612")
         c4 = next(c for c in out["curve"] if c["contract"] == "EC2704")   # 4-26 交割，晚于窗口
         self.assertFalse(any("需求前置窗口风险" in t for t in c2612["longRisk"]["evidence"]))
         self.assertTrue(any("需求前置窗口风险" in t for t in c4["longRisk"]["evidence"]))
