@@ -72,6 +72,7 @@
             <button class="nav-item" data-view="instruments">品种全景</button>
             <button class="nav-item" data-view="cta">CTA 评分</button>
             <button class="nav-item" data-view="metals">金属板块</button>
+            <button class="nav-item" data-view="ec">欧线观察</button>
           </div>
         </div>
         <div class="nav-group" role="group" aria-label="复盘">
@@ -250,6 +251,32 @@
         <div id="metalsCore" class="metals-core"></div>
         <div id="metalsRatios" class="metals-ratios"></div>
         <div id="metalsCross" class="table-wrap"></div>
+      </section>
+
+      <!-- 欧线集运观察（2026-12-25）：现金交割品种，无仓单/席位，独立数据管线 -->
+      <section id="view-ec" class="view" aria-labelledby="ec-title">
+        <div class="view-head"><div><p class="eyebrow">EC · SCFIS</p><h2 id="ec-title">欧线集运观察</h2></div><p class="view-note">五阶段定价验证 · 现货拟合锚 · 跨期结构 · 逐合约双向风险</p></div>
+        <div id="ecOverview" class="ec-overview"></div>
+        <div id="ecLive" class="ec-live"></div>
+        <div id="ecChain" class="ec-chain"></div>
+        <div class="section-heading"><div><span class="section-index">一</span><h2>逐合约多空风险</h2></div><p>每个合约分别评价多头与空头风险是否上升；分值=命中证据权重（非概率），附推翻条件</p></div>
+        <div id="ecRiskCards" class="ec-risk-grid"></div>
+        <div class="section-heading"><div><span class="section-index">二</span><h2>盘面曲线与交割结算锚</h2></div><p>逐合约精确日线（收盘环比前收盘）；交割结算价 = 最后交易日及前 2 期 SCFIS 均值</p></div>
+        <div id="ecCurve" class="ec-table-wrap"></div>
+        <div id="ecSpreads" class="ec-spreads"></div>
+        <div class="section-heading"><div><span class="section-index">三</span><h2>现货结算与订舱先行</h2></div><p>SCFIS（周一 15:05 发布，结算锚）与 SCFI（周五发布，订舱先行）</p></div>
+        <div id="ecSpot" class="ec-spot-grid"></div>
+        <div id="ecDivergence" class="ec-divergence"></div>
+        <div class="section-heading"><div><span class="section-index">四</span><h2>春节全样本与季节性窗口</h2></div><p>全部可用春节样本逐一列示，不挑有利年份；中位数与最小–最大区间并列</p></div>
+        <div id="ecSpring"></div>
+        <div class="section-heading"><div><span class="section-index">五</span><h2>有效运力 · 空班 · 苏伊士周转</h2></div><p>航交所准班率 + Drewry 公开摘要；无自动源的装载/计划运力显式标 —</p></div>
+        <div id="ecCapacity" class="ec-cap-grid"></div>
+        <div class="section-heading"><div><span class="section-index">六</span><h2>需求前置与政策时间线</h2></div><p>政策原文事实与推断分列；区分滚装与集装箱，汽车辆数不换算 EC 需求</p></div>
+        <div id="ecPolicy" class="ec-policy-grid"></div>
+        <div class="section-heading"><div><span class="section-index">七</span><h2>手录开舱 / 宣涨验证</h2></div><p>船司开舱价无免费自动源；录入即时试算并保存在本浏览器，可复制配置发回入基线</p></div>
+        <div id="ecManual"></div>
+        <div class="section-heading"><div><span class="section-index">八</span><h2>口径边界与数据来源</h2></div><p>未自动接入项、数据质量提示与原始来源</p></div>
+        <div id="ecNotes"></div>
       </section>
       <section id="view-decisions" class="view" aria-labelledby="decision-title">
         <div class="section-heading top-heading">

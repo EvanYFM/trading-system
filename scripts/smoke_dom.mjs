@@ -139,6 +139,7 @@ for (const [label, selector, min] of [
   ["大资金趋势", "#netFlowGrid", 20],
   ["席位方向潮汐", "#tideGrid", 10],
   ["今日判读", "#hero", 40],
+  ["欧线逐合约风险", "#ecRiskCards", 20],
 ]) {
   const node = window.document.querySelector(selector);
   const length = (node?.textContent || "").trim().length;

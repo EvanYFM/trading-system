@@ -393,6 +393,268 @@ function renderMetals() {
     </tr>`).join("")}</tbody></table>`;
 }
 
+/* ================= 欧线集运观察（2026-12-25） =================
+   数据来自快照 snapshot.ec（构建期由 scripts/ec_observation.py 生成）。
+   手录开舱/宣涨支持本页 localStorage 即时试算；基线风险卡仍以快照为准，避免双套风险规则漂移。 */
+const EC_MANUAL_KEY = "ecManualLocalV1";
+const EC_STAGES = ["宣涨定价", "开舱验证", "成交验证", "装载验证", "指数兑现"];
+
+function ecNum(value, digits = 2) {
+  if (value == null || value === "" || Number.isNaN(Number(value))) return "—";
+  return Number(value).toLocaleString("zh-CN", {maximumFractionDigits: digits, minimumFractionDigits: digits});
+}
+
+function ecSignedPct(value, digits = 1) {
+  if (value == null || Number.isNaN(Number(value))) return "—";
+  const n = Number(value);
+  return `${n > 0 ? "+" : ""}${n.toFixed(digits)}%`;
+}
+
+function ecRiskBadge(risk, label) {
+  const cls = risk.level === "高" ? "ec-risk-high" : risk.level === "中" ? "ec-risk-mid" : "ec-risk-low";
+  return `<span class="ec-risk-badge ${cls}">${label}风险 ${risk.level} · ${risk.score}分</span>`;
+}
+
+function ecSparkline(points) {
+  const vals = (points || []).map((p) => Number(p[1])).filter((v) => Number.isFinite(v));
+  if (vals.length < 2) return "";
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = max - min || 1;
+  const coords = vals.map((v, i) => `${(i / (vals.length - 1) * 240 + 6).toFixed(1)},${(50 - (v - min) / span * 42).toFixed(1)}`).join(" ");
+  return `<svg class="ec-spark" viewBox="0 0 252 56" aria-hidden="true"><polyline points="${coords}" fill="none"/></svg>`;
+}
+
+function loadLocalEcManual() {
+  try {
+    const raw = window.localStorage?.getItem(EC_MANUAL_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalEcManual(value) {
+  try {
+    if (!value) window.localStorage?.removeItem(EC_MANUAL_KEY);
+    else window.localStorage?.setItem(EC_MANUAL_KEY, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function localEcManualCalc(ec, saved) {
+  const entries = (saved?.entries || []).filter((e) => e.openPrice != null || e.announcedPrice != null)
+    .map((e) => ({...e, openPrice: e.openPrice != null ? Number(e.openPrice) : null, announcedPrice: e.announcedPrice != null ? Number(e.announcedPrice) : null}))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (!entries.length) return `<p class="ec-muted">本浏览器尚未录入开舱/宣涨价。录入后此处即时试算落地率与拟合现货锚；基线合约风险卡仍以快照（含 config 手录）为准。</p>`;
+  const latest = entries[entries.length - 1];
+  const prev = [...entries.slice(0, -1)].reverse().find((e) => e.date < latest.date && e.openPrice != null);
+  const fit = Number(saved.fitFactor) > 0 ? Number(saved.fitFactor) : (ec.manual?.fitFactor || 0.7);
+  const lrate = latest.openPrice != null && latest.announcedPrice ? latest.openPrice / latest.announcedPrice : null;
+  const anchor = latest.openPrice != null ? latest.openPrice * fit : null;
+  const wow = latest.openPrice != null && prev?.openPrice ? (latest.openPrice / prev.openPrice - 1) * 100 : null;
+  const devRows = (ec.curve || []).map((c) => {
+    const dev = anchor ? (c.close / anchor - 1) * 100 : null;
+    return `<tr><td>${escapeHtml(c.contract)}${c.isMain ? "（主力）" : ""}</td><td class="num">${ecNum(c.close, 1)}</td><td class="num ${dev == null ? "" : signClass(-dev)}">${dev == null ? "—" : ecSignedPct(dev, 1)}</td></tr>`;
+  }).join("");
+  return `<div class="ec-local-result">
+    <div class="ec-local-metrics">
+      <div><small>落地率（开舱/宣涨）</small><strong class="${lrate == null ? "" : lrate < 1 ? "bear-text" : "bull-text"}">${lrate == null ? "—" : `${(lrate * 100).toFixed(1)}%`}</strong></div>
+      <div><small>开舱前后周变化</small><strong class="${wow == null ? "" : signClass(wow)}">${wow == null ? "—" : ecSignedPct(wow, 1)}</strong></div>
+      <div><small>拟合现货锚（开舱×${fit}）</small><strong>${anchor == null ? "—" : ecNum(anchor, 1)} 点</strong></div>
+      <div><small>手录日期 / 船司</small><strong>${escapeHtml(latest.date)} · ${escapeHtml(latest.carrier || "—")}</strong></div>
+    </div>
+    <p class="ec-muted">落地率 &lt; 100% 表示开舱打折揽货（偏空验证）；拟合锚高于盘面则该合约对锚折价（已计入现货下调预期），反之溢价。</p>
+    <div class="ec-table-wrap"><table class="instrument-table ec-table"><thead><tr><th>合约</th><th>收盘（快照日）</th><th>相对拟合锚偏离</th></tr></thead><tbody>${devRows}</tbody></table></div>
+  </div>`;
+}
+
+function ecManualPanel(ec) {
+  const local = loadLocalEcManual() || {};
+  const entries = local.entries || [];
+  const last = entries[entries.length - 1] || {};
+  const fit = local.fitFactor || ec.manual?.fitFactor || 0.7;
+  return `<div class="ec-manual-box">
+    <div class="ec-manual-grid">
+      <label>手录日期<input id="ecMDate" type="date" value="${escapeHtml(local.lastDate || state.date || ec.asOf || "")}"></label>
+      <label>船司简称<input id="ecMCarrier" type="text" maxlength="16" placeholder="如 MSK / CMA" value="${escapeHtml(last.carrier || "")}"></label>
+      <label>实际开舱价 (USD/FEU)<input id="ecMOpen" type="number" step="0.5" min="0" placeholder="未录可留空" value="${last.openPrice ?? ""}"></label>
+      <label>涨价函宣涨价 (USD/FEU)<input id="ecMAnn" type="number" step="0.5" min="0" placeholder="未录可留空" value="${last.announcedPrice ?? ""}"></label>
+      <label>跟涨船司数（家）<input id="ecMFollow" type="number" step="1" min="0" max="30" placeholder="可选" value="${last.followCarriers ?? ""}"></label>
+      <label>剩余舱位<select id="ecMCap"><option value="">未判断</option>${["宽松", "正常", "紧张"].map((x) => `<option value="${x}" ${last.remainingCapacity === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+      <label>当前阶段（可选）<select id="ecMStage"><option value="">不指定</option>${EC_STAGES.map((x) => `<option value="${x}" ${local.stageOverride === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+      <label>拟合系数（默认 0.7）<input id="ecMFactor" type="number" step="0.01" min="0.1" max="2" value="${fit}"></label>
+    </div>
+    <div class="ec-manual-actions">
+      <button type="button" class="detail-action ec-btn" id="ecManualSave">试算并保存到本浏览器</button>
+      <button type="button" class="detail-action secondary ec-btn" id="ecManualCopy">复制配置 JSON（可发回入库）</button>
+      <button type="button" class="detail-action secondary ec-btn" id="ecManualClear">清空本地手录</button>
+      <span id="ecManualMsg" class="ec-muted"></span>
+    </div>
+    <div id="ecManualResult">${localEcManualCalc(ec, local)}</div>
+    <p class="ec-muted">合并进全站基线：把复制的 JSON 发给我，或填入源码仓 <code>config/ec_observation_manual.json</code> 后重跑 <code>dashboard</code>（手录日志保留历史，自动算前后周开舱变化）。</p>
+  </div>`;
+}
+
+function renderEcObservation() {
+  const ec = currentSnapshot().ec;
+  const overviewEl = $("#ecOverview");
+  if (!overviewEl) return;
+  if (!ec) {
+    overviewEl.innerHTML = `<p class="detail-source-notice">该日快照未包含欧线观察数据（2026-12-25 起新增）。当日构建需先运行 <code>make ec REPORT_DATE=${escapeHtml(state.date || "")}</code> 并重建快照。</p>`;
+    for (const id of ["#ecLive", "#ecChain", "#ecRiskCards", "#ecCurve", "#ecSpreads", "#ecSpot", "#ecDivergence", "#ecSpring", "#ecCapacity", "#ecPolicy", "#ecManual", "#ecNotes"]) {
+      const node = $(id);
+      if (node) node.innerHTML = "";
+    }
+    return;
+  }
+
+  const s = ec.scfis || {};
+  const scfi = ec.scfi || {};
+  overviewEl.innerHTML = `
+    <div class="ec-head-cards">
+      <div class="ec-head-card"><small>数据报告日 / 现货锚日期</small><strong>${escapeHtml(ec.asOf)} · SCFIS ${escapeHtml(s.date || "—")}</strong><p>${escapeHtml(ec.riskSummary?.headline || "")}</p></div>
+      <div class="ec-head-card"><small>SCFIS 欧洲（点）</small><strong>${ecNum(s.value, 2)} <em class="${signClass(s.wowPct)}">${s.wowPct == null ? "—" : ecSignedPct(s.wowPct, 1)}</em></strong><p>${escapeHtml(s.turning || "—")} · 连续上行 ${s.streakUp ?? 0} 周 · 4周 ${s.ret4wPct == null ? "—" : ecSignedPct(s.ret4wPct, 1)}</p></div>
+      <div class="ec-head-card"><small>春节窗口（${escapeHtml(ec.springFestival?.nextCny || "—")}）</small><strong>距春节 ${ec.springFestival?.daysToCny ?? "—"} 天（${ec.springFestival?.weeksToCny ?? "—"} 周）</strong><p>${escapeHtml(ec.springFestival?.windowLabel || "")}</p></div>
+      <div class="ec-head-card"><small>跨期与基差速读</small><strong>${escapeHtml(ec.curve?.find((c) => c.isMain)?.contract || "—")} 主力</strong><p>EC2612 交割进度与逐合约隐含预期见下方「盘面曲线与交割锚」</p></div>
+    </div>
+    <p class="ec-note-line">${escapeHtml(ec.note || "")}</p>`;
+
+  /* 盘中实时（仅报告日当日盘中存在时显示） */
+  const liveEl = $("#ecLive");
+  if (ec.live && ec.live.rows?.length) {
+    liveEl.innerHTML = `<article class="ec-live-box"><div class="ec-live-head"><strong>盘中/最新实时快照（不参与日线风险评分）</strong><span>交易日 ${escapeHtml(ec.live.date || "—")} · 时间 ${escapeHtml(ec.live.quoteTime || "—")} · ${escapeHtml(ec.live.note || "")}</span></div><div class="ec-live-chips">${ec.live.rows.map((r) => `<span class="ec-live-chip">${escapeHtml(r.contract)} <b>${ecNum(r.price, 1)}</b> <em class="${signClass(r.changePct)}">${r.changePct == null ? "—" : ecSignedPct(r.changePct, 2)}</em></span>`).join("")}</div></article>`;
+  } else {
+    liveEl.innerHTML = "";
+  }
+
+  /* 五阶段链条 */
+  const chain = ec.chain || {stages: []};
+  $("#ecChain").innerHTML = `<div class="ec-chain-grid">${chain.stages.map((st) => `<article class="ec-stage ec-stage-${escapeHtml(st.status)}">
+      <small>${escapeHtml(st.label)}</small>
+      <strong>${escapeHtml(st.value)}</strong>
+      <span class="ec-stage-unit">${escapeHtml(st.unit || "")}</span>
+      <p>${escapeHtml(st.detail || "")}</p>
+    </article>`).join("")}</div>
+    <div class="ec-chain-notes">${(chain.coherenceNotes || []).map((n) => `<p>${escapeHtml(n)}</p>`).join("")}${chain.stageOverrideLabel ? `<p><b>${escapeHtml(chain.stageOverrideLabel)}</b></p>` : ""}</div>`;
+
+  /* 逐合约多空风险卡 */
+  const sortedRisk = [...(ec.curve || [])].sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0) || String(a.contract).localeCompare(String(b.contract)));
+  $("#ecRiskCards").innerHTML = sortedRisk.map((c) => `<article class="ec-risk-card">
+    <header><strong>${escapeHtml(c.contract)}${c.isMain ? " · 主力" : ""}</strong><span>交割 ${escapeHtml(c.lastTradingDate || "—")}（${c.weeksToDelivery ?? "—"} 周）</span></header>
+    <div class="ec-risk-badges">${ecRiskBadge(c.longRisk, "多头")}${ecRiskBadge(c.shortRisk, "空头")}</div>
+    <details class="ec-risk-detail" ${c.isMain ? "open" : ""}>
+      <summary>展开支持证据与推翻条件</summary>
+      <div class="ec-risk-cols">
+        <div><h4>多头风险 · 支持证据</h4>${c.longRisk.evidence.length ? `<ul>${c.longRisk.evidence.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : `<p class="ec-muted">未命中显著多头风险项</p>`}<h4>什么会推翻多头风险判断</h4><ul class="ec-falsify">${(c.longRisk.falsify.length ? c.longRisk.falsify : ["无（当前低分基线）"]).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></div>
+        <div><h4>空头风险 · 支持证据</h4>${c.shortRisk.evidence.length ? `<ul>${c.shortRisk.evidence.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : `<p class="ec-muted">未命中显著空头风险项</p>`}<h4>什么会推翻空头风险判断</h4><ul class="ec-falsify">${(c.shortRisk.falsify.length ? c.shortRisk.falsify : ["无（当前低分基线）"]).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></div>
+      </div>
+    </details>
+  </article>`).join("");
+
+  /* 盘面曲线与交割锚 */
+  $("#ecCurve").innerHTML = `<table class="instrument-table ec-table"><thead><tr><th>合约</th><th>最后交易日</th><th>收盘 / 收盘环比</th><th>5日 / 10日</th><th>成交量 / 持仓(日增减)</th><th>对 SCFIS 基差</th><th>交割指数锁定情况</th></tr></thead><tbody>${(ec.curve || []).map((c) => {
+    const setl = c.knownCount > 0
+      ? (c.pendingCount > 0 ? `已公布 ${c.knownCount}/3 期（均值 ${ecNum(c.knownMean, 1)}）<br>隐含未公布均值 <b>${ecNum(c.impliedRemainingMean, 1)}</b>（较最新 ${ecSignedPct(c.impliedVsLatestScfisPct, 1)}）` : `3 期已全部公布`)
+      : `3 期均未公布（${(c.settlementDates || []).join(" / ").slice(5)}）<br>盘面即交割均值预期`;
+    return `<tr class="${c.isMain ? "ec-main-row" : ""}">
+      <td><strong>${escapeHtml(c.contract)}</strong>${c.isMain ? `<small class="ec-muted">持仓主力</small>` : ""}</td>
+      <td class="num">${escapeHtml(c.lastTradingDate || "—")}</td>
+      <td class="num">${ecNum(c.close, 1)}<br><small class="${signClass(c.ret1Pct)}">${c.ret1Pct == null ? "—" : ecSignedPct(c.ret1Pct, 2)}</small></td>
+      <td class="num"><span class="${signClass(c.ret5Pct)}">${c.ret5Pct == null ? "—" : ecSignedPct(c.ret5Pct, 1)}</span> / <span class="${signClass(c.ret10Pct)}">${c.ret10Pct == null ? "—" : ecSignedPct(c.ret10Pct, 1)}</span></td>
+      <td class="num">${c.volume == null ? "—" : ecNum(c.volume, 0)} / ${c.openInterest == null ? "—" : ecNum(c.openInterest, 0)}<br><small class="${signClass(c.oiChange1d)}">${c.oiChange1d == null ? "" : `${c.oiChange1d > 0 ? "+" : ""}${c.oiChange1d} 手`}</small></td>
+      <td class="num ${signClass(c.premiumVsScfisPct)}">${c.basisVsScfis == null ? "—" : formatSigned(c.basisVsScfis, 1)}<br><small>${c.premiumVsScfisPct == null ? "" : ecSignedPct(c.premiumVsScfisPct, 1)}</small></td>
+      <td class="ec-setl-cell">${setl}</td>
+    </tr>`;
+  }).join("")}</tbody></table>`;
+
+  $("#ecSpreads").innerHTML = `<div class="ec-spread-chips">${(ec.spreads || []).map((sp) => `<div class="ec-spread-chip"><small>${escapeHtml(sp.pair)}</small><strong class="${signClass(sp.value)}">${sp.value > 0 ? "+" : ""}${ecNum(sp.value, 1)}</strong><span class="${signClass(sp.change5d)}">5日价差 ${sp.change5d == null ? "—" : `${sp.change5d > 0 ? "+" : ""}${ecNum(sp.change5d, 1)}`}</span></div>`).join("")}</div><p class="ec-note-line">${escapeHtml(ec.spreads?.[0]?.note || "")}（各合约收盘环比前收盘计算）</p>`;
+
+  /* 现货与订舱 */
+  const uswc = ec.scfisUswc;
+  const spotCard = (title, block, unit, digits) => block ? `<article class="ec-spot-card"><small>${title} · ${escapeHtml(block.date || "—")}</small><strong>${ecNum(block.value, digits)} <span class="ec-unit">${unit}</span></strong><div class="ec-spot-sub">周环比 <b class="${signClass(block.wowPct)}">${block.wowPct == null ? "—" : ecSignedPct(block.wowPct, 2)}</b>${block.ret4wPct != null ? ` · 4周 <b class="${signClass(block.ret4wPct)}">${ecSignedPct(block.ret4wPct, 1)}</b>` : ""} · 距今 ${block.daysSinceRelease ?? "—"} 天</div>${ecSparkline(block.history)}</article>` : "";
+  $("#ecSpot").innerHTML = spotCard("SCFIS 欧洲航线（结算锚）", s, "点", 2)
+    + spotCard("SCFI 上海—欧洲基本港（订舱先行）", scfi, "USD/TEU", 0)
+    + (uswc ? `<article class="ec-spot-card"><small>SCFIS 美西对照 · ${escapeHtml(uswc.date || "—")}</small><strong>${ecNum(uswc.value, 2)} <span class="ec-unit">点</span></strong><div class="ec-spot-sub">周环比 <b class="${signClass(uswc.wowPct)}">${uswc.wowPct == null ? "—" : ecSignedPct(uswc.wowPct, 1)}</b> · 与欧线分化对照</div></article>` : "");
+  $("#ecDivergence").innerHTML = `<div class="ec-div-box ec-div-${escapeHtml(ec.divergence?.tone || "neutral")}"><strong>${escapeHtml(ec.divergence?.label || "—")}</strong><p>${escapeHtml(ec.divergence?.detail || "")}</p></div>`;
+
+  /* 春节全样本 */
+  const sp = ec.springFestival || {samples: [], summary: {}};
+  const sm = sp.summary || {};
+  $("#ecSpring").innerHTML = `<div class="ec-spring-summary">当前距春节 <b>${sp.daysToCny ?? "—"}</b> 天（${sp.weeksToCny ?? "—"} 周）· ${escapeHtml(sp.windowLabel || "")}；可用全样本 <b>${sm.sampleCount ?? 0}</b> 个：峰值距春节中位 <b>${sm.peakWeeksMedian ?? "—"}</b> 周（区间 ${sm.peakWeeksMin ?? "—"} ~ ${sm.peakWeeksMax ?? "—"} 周，负数=节前）；峰值后 4 周中位变动 <b>${sm.post4wMedianPct == null ? "—" : ecSignedPct(sm.post4wMedianPct, 1)}</b>（区间 ${sm.post4wMinPct == null ? "—" : ecSignedPct(sm.post4wMinPct, 1)} ~ ${sm.post4wMaxPct == null ? "—" : ecSignedPct(sm.post4wMaxPct, 1)}）。</div>
+  <div class="ec-table-wrap"><table class="instrument-table ec-table"><thead><tr><th>春节样本</th><th>峰值发布日</th><th>峰值距春节</th><th>峰值（SCFI）</th><th>峰后 4 周</th><th>峰后 8 周</th><th>峰后周均跌速</th><th>窗口最大回撤</th></tr></thead><tbody>${(sp.samples || []).map((x) => `<tr><td><strong>${x.year} 春节</strong><small class="ec-muted">${escapeHtml(x.cnyDate)}</small></td><td class="num">${escapeHtml(x.peakDate)}</td><td class="num">${x.peakWeeksVsCny} 周</td><td class="num">${ecNum(x.peakValue, 0)}</td><td class="num ${signClass(x.post4wChangePct)}">${ecSignedPct(x.post4wChangePct, 1)}</td><td class="num ${signClass(x.post8wChangePct)}">${ecSignedPct(x.post8wChangePct, 1)}</td><td class="num ${signClass(x.weeklySpeedPct)}">${ecSignedPct(x.weeklySpeedPct, 2)}</td><td class="num ${signClass(x.maxDrawdownPct)}">${ecSignedPct(x.maxDrawdownPct, 1)}</td></tr>`).join("")}</tbody></table></div>
+  <p class="ec-note-line">${escapeHtml(sp.note || "")}</p>`;
+
+  /* 有效运力 */
+  const cap = ec.capacity || {};
+  const g = cap.gcspi || {};
+  const dc = cap.drewryCancelled;
+  const dr = cap.drewryRedSea;
+  const cm = cap.manual || {};
+  $("#ecCapacity").innerHTML = `
+    <article class="ec-cap-card"><small>GCSP 准班率 · ${escapeHtml(g.period || "—")}（月度）</small><strong>欧线到离港 ${g.euArrival == null ? "—" : `${ecNum(g.euArrival, 2)}%`}</strong><p>环比 ${g.euArrivalChange == null ? "—" : `${g.euArrivalChange > 0 ? "+" : ""}${ecNum(g.euArrivalChange, 2)} pct`} · 收发货准班率 ${g.euCargo == null ? "—" : `${ecNum(g.euCargo, 2)}%`}（${g.euCargoChange == null ? "—" : `${g.euCargoChange > 0 ? "+" : ""}${ecNum(g.euCargoChange, 2)} pct`}）· 干线综合到离港 ${g.overallArrival == null ? "—" : `${ecNum(g.overallArrival, 2)}%`}</p><span class="ec-muted">准班率极低=延误/拥堵占用有效运力（偏多运价）；回升则释放运力</span></article>
+    <article class="ec-cap-card"><small>Drewry 空班追踪公开摘要 · ${escapeHtml(dc?.date || "未取到")}</small><strong>干线计划空班 ${dc ? `${ecNum(dc.pct, 1)}%` : "—"}</strong><p>${dc ? escapeHtml(dc.windowLabel) : "本次未匹配公开摘要"}</p><span class="ec-muted">${escapeHtml(dc?.scopeNote || "空班公开数据需 Drewry 摘要匹配")}</span>${dc?.url ? `<p><a href="${escapeHtml(dc.url)}" target="_blank" rel="noreferrer">Drewry 原文 ↗</a></p>` : ""}</article>
+    <article class="ec-cap-card"><small>Drewry 红海 / 苏伊士 · ${escapeHtml(dr?.updated || "未取到")}（隔周更新）</small><strong>苏伊士周通行 ${dr?.suezWeekly == null ? "—" : `${ecNum(dr.suezWeekly, 0)} 艘`}</strong><p>近 3 周均值 ${dr?.suezAvg3w == null ? "—" : ecNum(dr.suezAvg3w, 0)} 艘（${dr?.suezChange3wPct == null ? "—" : `${dr.suezChange3wPct > 0 ? "+" : ""}${dr.suezChange3wPct}%`}）；好望角近 3 周 ${dr?.capeTransits3w == null ? "—" : ecNum(dr.capeTransits3w, 0)}（${dr?.capeChange3wPct == null ? "—" : `${dr.capeChange3wPct > 0 ? "+" : ""}${dr.capeChange3wPct}%`}）</p>${dr?.text ? `<details><summary>原文摘要（截至 ${escapeHtml(dr.weekEnded || "—")} 周）</summary><p class="ec-muted">${escapeHtml(dr.text)}</p></details>` : ""}${dr?.url ? `<p><a href="${escapeHtml(dr.url)}" target="_blank" rel="noreferrer">Drewry 追踪页 ↗</a></p>` : ""}</article>
+    <article class="ec-cap-card"><small>手录物流细项（未录标 —）</small><strong>装载率 ${cm.loadFactorPct == null ? "—" : `${ecNum(cm.loadFactorPct, 0)}%`}</strong><p>计划运力 ${cm.plannedCapacityTeu == null ? "—" : `${ecNum(cm.plannedCapacityTeu, 0)} TEU/周`} · 港口待泊 ${cm.portCongestionDays == null ? "—" : `${ecNum(cm.portCongestionDays, 1)} 天`} · 手录日期 ${escapeHtml(cm.updatedAt || "—")}</p><span class="ec-muted">填在 config/ec_observation_manual.json 的 capacity 字段，或日更代理核实后写入</span></article>`;
+
+  /* 政策时间线 */
+  $("#ecPolicy").innerHTML = (ec.policy || []).map((p) => `<article class="ec-policy-card"><header><strong>${escapeHtml(p.title)}</strong><span class="ec-policy-phase">${escapeHtml(p.statusLabel || "")}</span></header><p class="ec-policy-rule">${escapeHtml(p.rule)}</p><p class="ec-policy-impact">${escapeHtml(p.impactNote)}</p><p class="ec-muted">${escapeHtml(p.modeNote)}</p><a href="${escapeHtml(p.url)}" target="_blank" rel="noreferrer">${escapeHtml(p.sourceName)} ↗</a></article>`).join("");
+
+  /* 手录面板 */
+  $("#ecManual").innerHTML = ecManualPanel(ec);
+
+  /* 口径与来源 */
+  $("#ecNotes").innerHTML = `
+    ${(ec.dataQuality || []).length ? `<div class="detail-source-notice"><strong>数据质量提示</strong><ul class="ec-plain-list">${ec.dataQuality.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>` : ""}
+    <div class="ec-notes-grid">
+      <div><h3>未自动接入（显式标 —，不编造）</h3><ul class="ec-plain-list">${(ec.gaps || []).map((x) => `<li><b>${escapeHtml(x.label)}</b>：${escapeHtml(x.reason)}</li>`).join("")}</ul></div>
+      <div><h3>数据来源</h3><ul class="ec-plain-list">${(ec.sources || []).map((x) => `<li><a href="${escapeHtml(x.url)}" target="_blank" rel="noreferrer">${escapeHtml(x.name)}</a>${x.note ? ` · ${escapeHtml(x.note)}` : ""}</li>`).join("")}</ul></div>
+    </div>`;
+}
+
+function readEcManualForm() {
+  const numOrNull = (id) => {
+    const v = $(id)?.value;
+    return v === undefined || v === null || String(v).trim() === "" ? null : Number(v);
+  };
+  const dateVal = ($("#ecMDate")?.value || "").trim() || state.date;
+  const carrier = ($("#ecMCarrier")?.value || "").trim() || "船司未注";
+  const openPrice = numOrNull("#ecMOpen");
+  const announcedPrice = numOrNull("#ecMAnn");
+  if (openPrice == null && announcedPrice == null) return {error: "请至少填写开舱价或宣涨价之一。"};
+  const entry = {
+    date: dateVal,
+    carrier,
+    openPrice,
+    announcedPrice,
+    followCarriers: numOrNull("#ecMFollow"),
+    remainingCapacity: $("#ecMCap")?.value || null,
+  };
+  const prev = loadLocalEcManual() || {entries: []};
+  const entries = (prev.entries || []).filter((e) => !(e.date === entry.date && e.carrier === entry.carrier));
+  entries.push(entry);
+  entries.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const stageOverride = $("#ecMStage")?.value || null;
+  const fitFactor = numOrNull("#ecMFactor") || 0.7;
+  return {payload: {entries, fitFactor, stageOverride, lastDate: dateVal}};
+}
+
+
+function ecDetailFundamentalRead(fallback) {
+  const ec = currentSnapshot().ec;
+  if (!ec) return fallback + " EC 为现金交割品种（无仓单、不参与席位模型），可切到「欧线观察」查看 SCFIS 与逐合约风险。";
+  return `现金交割（无仓单）；SCFIS 欧线 ${ecNum(ec.scfis?.value, 2)} 点（${ec.scfis?.date || "—"}），周环比 ${ec.scfis?.wowPct != null ? ecSignedPct(ec.scfis.wowPct, 1) : "—"}；SCFI 订舱 ${ecNum(ec.scfi?.value, 0)} USD/TEU。主力 ${ec.riskSummary?.mainContract || "—"} 多头风险 ${ec.riskSummary?.mainLongLevel || "—"} / 空头风险 ${ec.riskSummary?.mainShortLevel || "—"}`;
+}
+
+function ecDetailFundamentalBanner() {
+  const ec = currentSnapshot().ec;
+  const btn = `<button type="button" class="detail-action ec-btn" data-goto-ec="1">进入「欧线观察」板块 →</button>`;
+  if (!ec) return `<article class="fundamental-fact ec-fact-banner"><small>欧线专属观察</small><strong>现金交割 · 无仓单 · 基差=期货−SCFIS</strong><p>EC 标的为 SCFIS 欧洲航线指数，不走现货商报价差与仓单体系。详见欧线观察板块。</p>${btn}</article>`;
+  return `<article class="fundamental-fact has-observations ec-fact-banner"><small>欧线专属 · SCFIS 现货结算锚</small><strong>${ecNum(ec.scfis?.value, 2)} 点（${escapeHtml(ec.scfis?.date || "—")}）· 周环比 <span class="${signClass(ec.scfis?.wowPct)}">${ec.scfis?.wowPct == null ? "—" : ecSignedPct(ec.scfis.wowPct, 1)}</span></strong><p>SCFI 订舱 ${ecNum(ec.scfi?.value, 0)} USD/TEU（${escapeHtml(ec.scfi?.date || "—")}）｜${escapeHtml(ec.divergence?.label || "")}｜主力 ${escapeHtml(ec.riskSummary?.mainContract || "—")}：多头风险 ${ec.riskSummary?.mainLongLevel || "—"} / 空头风险 ${ec.riskSummary?.mainShortLevel || "—"}（逐合约证据与推翻条件见专属板块）。</p>${btn}</article>`;
+}
+
 /* 四之二 趋势资金：海通 / 东证 / 永安 + 高盛 / 国泰君安 / 中财 六家前五汇总。
    口径（2026-12-14 用户定，取代原「三家同日同向」）：每家各自取窗口净额前五
    （净多 / 净空分开排），六家合并后按品种去重；上榜家数 = 有几家在同一方向上
@@ -799,13 +1061,13 @@ function fundamentalEvidence(item) {
     if (!observations.length) return pending(key, label, fallback);
     return `<article class="fundamental-fact has-observations"><small>${label}</small><strong>会员事实 ${observations.length} 项</strong><ul class="fundamental-observations">${observations.slice(0, 3).map((fact) => `<li><b>${escapeHtml(fact.metric)}</b><span>${technicalValue(fact.value, 2)} ${escapeHtml(fact.unit || "")}</span><em>${escapeHtml(fact.sourceDate)}${fact.frequency ? ` · ${escapeHtml(fact.frequency)}` : ""}</em></li>`).join("")}</ul><a href="${escapeHtml(observations[0].sourceUrl)}" target="_blank" rel="noreferrer">${escapeHtml(observations[0].source)}</a></article>`;
   };
-  return `<div class="fundamental-evidence-grid">
+  return `${item.symbol === "EC" ? ecDetailFundamentalBanner() : ""}<div class="fundamental-evidence-grid">
     ${actualOrPending("supply", "供给", "产量、开工率与进口等品种专属数据尚未定位。")}
     ${actualOrPending("demand", "需求", "表观消费、下游开工与终端需求尚未定位。")}
     ${actualOrPending("cost", "成本", "主流企业现金成本尚未定位稳定口径。")}
     ${actualOrPending("inventory", "库存", "社会库存与产业库存尚未定位稳定口径。")}
     ${facts.some((fact) => fact.dimension === "international") ? actualOrPending("international", "内外盘价差", "") : ""}
-    <article class="fundamental-fact chart-fact"><small>仓单</small><strong>${latestWarehouse && latestWarehouse.warehouse_receipt != null ? technicalValue(latestWarehouse.warehouse_receipt, 0) : "暂无"}</strong><p>${!latestWarehouse ? "东方财富库存数据未覆盖该品种" : latestWarehouse.warehouse_receipt == null ? `${escapeHtml(latestWarehouse.sourceDate)} · 源端未披露绝对量${latestWarehouse.sourceChange != null ? `（源报变化 ${formatSigned(latestWarehouse.sourceChange, 0)}，基准不可核）` : ""}` : `${escapeHtml(latestWarehouse.sourceDate)} · ${warehouseChangeLabel(warehouse, latestWarehouse)}`}</p>${factLineChart(warehouse, "warehouse_receipt", `${item.variety}仓单`)}</article>
+    <article class="fundamental-fact chart-fact"><small>仓单</small><strong>${latestWarehouse && latestWarehouse.warehouse_receipt != null ? technicalValue(latestWarehouse.warehouse_receipt, 0) : "暂无"}</strong><p>${!latestWarehouse ? (item.symbol === "EC" ? "现金交割品种，以 SCFIS 结算、无实物仓单" : "东方财富库存数据未覆盖该品种") : latestWarehouse.warehouse_receipt == null ? `${escapeHtml(latestWarehouse.sourceDate)} · 源端未披露绝对量${latestWarehouse.sourceChange != null ? `（源报变化 ${formatSigned(latestWarehouse.sourceChange, 0)}，基准不可核）` : ""}` : `${escapeHtml(latestWarehouse.sourceDate)} · ${warehouseChangeLabel(warehouse, latestWarehouse)}`}</p>${factLineChart(warehouse, "warehouse_receipt", `${item.variety}仓单`)}</article>
     <article class="fundamental-fact chart-fact"><small>期现基差</small><strong class="${latestBasis ? signClass(latestBasis.basis) : ""}">${latestBasis ? technicalValue(latestBasis.basis, 2) : "暂无"}</strong><p>${latestBasis ? `${escapeHtml(latestBasis.sourceDate)} · 现货价减主力期货价` : "公开期现表未覆盖该品种"}</p>${factLineChart(basis, "basis", `${item.variety}期现基差`)}</article>
   </div>`;
 }
@@ -925,7 +1187,7 @@ function renderDetailWorkspace() {
     <nav class="detail-subnav" aria-label="品种详情导航"><button class="is-active" data-detail-anchor="detail-overview">总览</button><button data-detail-anchor="detail-positioning">资金与席位</button><button data-detail-anchor="detail-technical">技术面</button><button data-detail-anchor="detail-fundamental">基本面</button><button data-detail-anchor="detail-events">历史事件</button></nav>
     <section id="detail-overview" class="detail-dashboard-grid">
       <article class="detail-surface chart-surface"><div class="detail-section-head"><div><small>PRICE & SEAT DIRECTION</small><h3>价格与席位合成方向</h3></div><div class="detail-legend"><i></i>收盘价 <b></b>席位合成净变化</div></div><div class="combo-chart-wrap">${priceFlowChart(series, item.variety)}</div><div class="detail-chart-foot"><span>历史快照 <b>${series.length} 日</b></span><span>今日手数 <b class="${signClass(item.handsSignal)}">${formatHands(item.handsSignal)}</b></span><span>边际结构 <b>${escapeHtml(item.marginalStructure)}</b></span></div></article>
-      <aside class="detail-surface executive-surface"><div class="detail-section-head"><div><small>EXECUTIVE READ</small><h3>今日研究读数</h3></div></div><dl><div><dt>模型计算</dt><dd>席位合成方向 ${formatAmount(item.amountSignal)}。这是按席位分组与保证金换算得到的自建指标，不等于真实资金净流入。</dd></div><div><dt>方向口径</dt><dd>机构（内资+外资）${formatHands(item.institutionHands)} 手 → <b class="${signClass(item.institutionHands)}">${item.institutionHands > 0 ? "偏多" : item.institutionHands < 0 ? "偏空" : "无方向"}</b>；加入家人反向假设后合成为 ${formatHands(item.handsSignal)} 手 → <b class="${signClass(item.handsSignal)}">${item.handsSignal > 0 ? "偏多" : item.handsSignal < 0 ? "偏空" : "无方向"}</b>。${item.modelDivergence ? `<b class="bear-text">两者相反，方向取决于家人反向假设是否成立（该假设 5 日远期超额约 +0.03%，不具统计意义）。</b>` : "两者同向。"}</dd></div><div><dt>数据口径</dt><dd>${escapeHtml(contract.text || "合约缺失")}${contract.conflicts.length ? `；<b class="bear-text">${contract.conflicts.join("、")}合约与行情不同月</b>，价格与技术位不可直接比较` : "；三处合约一致"}</dd></div><div><dt>策略判断</dt><dd>${ctaRow ? `CTA ${escapeHtml(ctaRow.signal)}（${formatSigned(ctaRow.score)}，覆盖 ${ctaRow.coverage}%）` : "CTA 未覆盖"}；${escapeHtml(technicalRead)}；席位信号为“${escapeHtml(item.resonance.label || item.direction)}”（参考）。这是规则化解读，不是接口原文。</dd></div><div><dt>基本面验证</dt><dd>${escapeHtml(fundamentalRead)}</dd></div></dl><button class="detail-action" data-create-decision="${escapeHtml(item.symbol)}">转入人工决策</button><button class="detail-action secondary" data-history-context="${escapeHtml(item.symbol)}">查看完整历史路径</button></aside>
+      <aside class="detail-surface executive-surface"><div class="detail-section-head"><div><small>EXECUTIVE READ</small><h3>今日研究读数</h3></div></div><dl><div><dt>模型计算</dt><dd>席位合成方向 ${formatAmount(item.amountSignal)}。这是按席位分组与保证金换算得到的自建指标，不等于真实资金净流入。</dd></div><div><dt>方向口径</dt><dd>机构（内资+外资）${formatHands(item.institutionHands)} 手 → <b class="${signClass(item.institutionHands)}">${item.institutionHands > 0 ? "偏多" : item.institutionHands < 0 ? "偏空" : "无方向"}</b>；加入家人反向假设后合成为 ${formatHands(item.handsSignal)} 手 → <b class="${signClass(item.handsSignal)}">${item.handsSignal > 0 ? "偏多" : item.handsSignal < 0 ? "偏空" : "无方向"}</b>。${item.modelDivergence ? `<b class="bear-text">两者相反，方向取决于家人反向假设是否成立（该假设 5 日远期超额约 +0.03%，不具统计意义）。</b>` : "两者同向。"}</dd></div><div><dt>数据口径</dt><dd>${escapeHtml(contract.text || "合约缺失")}${contract.conflicts.length ? `；<b class="bear-text">${contract.conflicts.join("、")}合约与行情不同月</b>，价格与技术位不可直接比较` : "；三处合约一致"}</dd></div><div><dt>策略判断</dt><dd>${ctaRow ? `CTA ${escapeHtml(ctaRow.signal)}（${formatSigned(ctaRow.score)}，覆盖 ${ctaRow.coverage}%）` : "CTA 未覆盖"}；${escapeHtml(technicalRead)}；席位信号为“${escapeHtml(item.resonance.label || item.direction)}”（参考）。这是规则化解读，不是接口原文。</dd></div><div><dt>基本面验证</dt><dd>${escapeHtml(item.symbol === "EC" ? ecDetailFundamentalRead(fundamentalRead) : fundamentalRead)}</dd></div></dl><button class="detail-action" data-create-decision="${escapeHtml(item.symbol)}">转入人工决策</button><button class="detail-action secondary" data-history-context="${escapeHtml(item.symbol)}">查看完整历史路径</button></aside>
     </section>
     <section id="detail-positioning" class="detail-surface detail-wide-section"><div class="detail-section-head"><div><small>POSITIONING</small><h3>资金与席位结构</h3></div><p>存量净持仓与今日边际分列；家人按原始方向展示</p></div><div class="position-matrix"><div class="position-matrix-head"><span>资金群体</span><span>存量净持仓</span><span>今日手数净变动</span><span>今日净金额</span><span>边际动作</span></div>${groupRows.map(([label, group]) => `<div class="position-matrix-row"><b>${label}</b>${positionVisual(group.netPosition, stockScale)}<strong class="${signClass(group.hands)}">${formatHands(group.hands)}</strong><strong class="${signClass(group.amount)}">${formatAmount(group.amount)}</strong><span class="${signClass(numeric(group.longChange) - numeric(group.shortChange))}">${escapeHtml(flowAction(group))}</span></div>`).join("")}</div><div class="seat-rank-grid detail-ranks"><div class="seat-rank-list"><div class="seat-rank-title bull-text">净多席位 ${item.brokerRanking.netLong.length}/5 <span>${rankingDominance(item.brokerRanking.netLong)}</span></div>${rankRows(item.brokerRanking.netLong, "bull-text", "暂无净多席位")}</div><div class="seat-rank-list"><div class="seat-rank-title bear-text">净空席位 ${item.brokerRanking.netShort.length}/5 <span>${rankingDominance(item.brokerRanking.netShort)}</span></div>${rankRows(item.brokerRanking.netShort, "bear-text", "暂无净空席位")}</div></div></section>
     <section id="detail-technical" class="detail-surface detail-wide-section technical-section compact-technical"><div class="detail-section-head"><div><small>TECHNICAL EXECUTION</small><h3>双周期技术验证</h3></div><span class="detail-stamp ${technical?.bias === "偏多" ? "bullish" : technical?.bias === "偏空" ? "bearish" : "neutral"}">${technical ? escapeHtml(technical.bias) : "未接入"}</span></div>
@@ -1956,6 +2218,7 @@ function renderAll() {
   renderBigMoneyTrend();
   renderTrendMoney();
   renderMetals();
+  renderEcObservation();
   renderSeatFlow();
   renderBrokerHighlights();
   renderOverviewStatus();
@@ -1977,6 +2240,7 @@ function switchView(view) {
   if (view === "decisions") { renderDecisionView(); renderHistoryView(); }
   if (view === "cta") renderCta();
   if (view === "metals") renderMetals();
+  if (view === "ec") renderEcObservation();
 }
 
 function setDate(date) {
@@ -2048,6 +2312,46 @@ function bindEvents() {
     if (detailAnchor) {
       $$("[data-detail-anchor]").forEach((button) => button.classList.toggle("is-active", button === detailAnchor));
       document.getElementById(detailAnchor.dataset.detailAnchor)?.scrollIntoView({behavior: motionBehavior(), block: "start"});
+    }
+    const gotoEc = event.target.closest("[data-goto-ec]");
+    if (gotoEc) { switchView("ec"); window.scrollTo({top: 0, behavior: motionBehavior()}); }
+    if (event.target.closest("#ecManualSave")) {
+      const res = readEcManualForm();
+      if (res.error) { const msg = $("#ecManualMsg"); if (msg) msg.textContent = res.error; return; }
+      const ok = saveLocalEcManual(res.payload);
+      const ec = currentSnapshot().ec;
+      if (ec) {
+        $("#ecManual").innerHTML = ecManualPanel(ec);
+        const msg = $("#ecManualMsg");
+        if (msg) msg.textContent = ok ? "已保存到本浏览器并完成试算。" : "localStorage 不可用，已做本次试算（未持久保存）。";
+        if (!ok) $("#ecManualResult").innerHTML = localEcManualCalc(ec, res.payload);
+      }
+    }
+    if (event.target.closest("#ecManualClear")) {
+      saveLocalEcManual(null);
+      const ec = currentSnapshot().ec;
+      if (ec) {
+        $("#ecManual").innerHTML = ecManualPanel(ec);
+        const msg = $("#ecManualMsg");
+        if (msg) msg.textContent = "已清空本浏览器手录（基线快照未变）。";
+      }
+    }
+    if (event.target.closest("#ecManualCopy")) {
+      const local = loadLocalEcManual() || {entries: []};
+      const res = readEcManualForm();
+      const payload = res.payload || {fitFactor: local.fitFactor || 0.7, stageOverride: local.stageOverride || null, entries: local.entries || []};
+      const clean = {fitFactor: payload.fitFactor, stageOverride: payload.stageOverride || null, entries: payload.entries};
+      const text = JSON.stringify(clean, null, 2);
+      const msg = $("#ecManualMsg");
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          if (msg) msg.textContent = "已复制配置 JSON，可直接粘贴到对话里发给我。";
+        }).catch(() => {
+          if (msg) msg.textContent = "剪贴板被浏览器拦截，请手动复制 config/ec_observation_manual.json 的 entries 字段。";
+        });
+      } else if (msg) {
+        msg.textContent = "请手动将当前本地手录写入 config/ec_observation_manual.json。";
+      }
     }
     const direction = event.target.closest("[data-direction]");
     if (direction) {

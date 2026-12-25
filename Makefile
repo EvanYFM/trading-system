@@ -26,13 +26,13 @@ DEPLOY_DIR ?= ../futures-workstation-deploy2
 SEAT_ROWS_SOURCE ?= fiona
 AKSEAT_OUT_DIR ?= tmp/ak
 
-.PHONY: help daily quotes seats technical context metals reports backtest dashboard test smoke artifacts history-local \
+.PHONY: help daily quotes seats technical context metals ec reports backtest dashboard test smoke artifacts history-local \
         daily-merge akseats merge daily-wait
 
 help:
 	@grep -E "^#   (make|已|发布|只跑)" Makefile | sed 's/^#   //'
 
-daily: quotes seats technical context metals reports backtest dashboard test smoke artifacts
+daily: quotes seats technical context metals ec reports backtest dashboard test smoke artifacts
 	@echo "== daily $(REPORT_DATE) 完成：产物在 output/research_dashboard =="
 
 quotes:
@@ -57,6 +57,10 @@ reports:
 		$(PYTHON) scripts/generate_institutional_seat_report.py
 	REPORT_DATE=$(REPORT_DATE) SEAT_ROWS_SOURCE=$(SEAT_ROWS_SOURCE) \
 		$(PYTHON) scripts/generate_margin_weighted_seat_report.py
+
+# 欧线观察（2026-12-25）：官网 SCFIS/准班率 + Drewry 公开摘要 + Fiona 逐合约行情；软失败不阻断主站
+ec:
+	-REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/fetch_ec_observation.py
 
 dashboard:
 	REPORT_DATE=$(REPORT_DATE) $(PYTHON) scripts/build_research_dashboard.py
@@ -115,4 +119,4 @@ daily-merge: quotes akseats merge
 		$(PYTHON) scripts/generate_institutional_seat_report.py
 	REPORT_DATE=$(REPORT_DATE) SEAT_ROWS_SOURCE=fiona_plus_akshare REFETCH_POSITIONS=1 \
 		$(PYTHON) scripts/generate_margin_weighted_seat_report.py
-	$(MAKE) technical context dashboard test artifacts
+	$(MAKE) technical context ec dashboard test artifacts

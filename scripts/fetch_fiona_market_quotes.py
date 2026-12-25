@@ -385,6 +385,124 @@ def fetch_series(symbols: list[str], start: str, end: str) -> tuple[
 
 # ---------------------------------------------------------------- 主流程
 
+def fetch_contract_daily(symbol: str, contract: str, start: str, end: str) -> dict[str, dict]:
+    """按具体合约代码拉日线 {YYYYMMDD: {open,high,low,close,prev_settlement,...}}。"""
+    block = mcp_call("get_futures_timeseries_quotes", {
+        "start_date": start, "end_date": end,
+        "symbol": symbol, "contract": contract,
+    })
+    out: dict[str, dict] = {}
+    for item in rows_as_dicts(block):
+        day = re.sub(r"[^\d]", "", str(pick(item, "交易日期", "date") or ""))[:8]
+        close = to_float(pick(item, "收盘价", "close"))
+        if len(day) == 8 and close is not None:
+            out[day] = {
+                "open": to_float(pick(item, "开盘价", "open")),
+                "high": to_float(pick(item, "最高价", "high")),
+                "low": to_float(pick(item, "最低价", "low")),
+                "close": close,
+                "prev_settlement": to_float(pick(item, "前结算价", "prev_settlement")),
+                "settlement": to_float(pick(item, "结算价", "settlement")),
+                "volume": to_float(pick(item, "成交量", "volume")),
+                "open_interest": to_float(pick(item, "持仓量", "open_interest")),
+                "total_turnover": to_float(pick(item, "成交额", "total_turnover")),
+            }
+    return dict(sorted(out.items()))
+
+
+def fix_mismatched_series_rows(
+    symbols: list[str],
+    series: dict[str, list[tuple[str, float]]],
+    day_rows: dict[tuple[str, str], dict],
+    run_date: str,
+    fetch_contract_fn=None,
+) -> list[dict]:
+    """修正 get_futures_dominant_quotes 中 dominant_id 标签与价格不属于同一合约的行。
+
+    2026-12-25 实测（经 Neodata 交叉核对）：Fiona 主力接口在 EC 上返回
+    dominant_id=EC2701、close=2422.5（实为 EC2703 收盘价，真实 EC2701=3769.5），
+    prev_settlement=2538.5（同属 EC2703），volume/OI 又来自 EC2701。
+    快照非报告日走本序列回填时会把错位价格与假涨跌幅写进行情列。
+
+    仅对 run_date 当日行触发核验；若不一致，整行价格/结算/量仓字段连同该合约
+    在序列中的主导日一起替换为该合约精确时序，绝不只替换收盘价。
+    """
+    if fetch_contract_fn is None:
+        start = workdays_back(run_date, SERIES_LOOKBACK_DAYS)
+
+        def fetch_contract_fn(symbol: str, contract: str):
+            return fetch_contract_daily(symbol, contract, start, run_date)
+
+    candidates = []
+    for symbol in symbols:
+        srow = day_rows.get((symbol, run_date))
+        if not srow:
+            continue
+        contract = str(pick(srow, "主力合约代码", "dominant_id", "合约代码", "contract") or "").split(".")[0].strip().upper()
+        reported_close = to_float(pick(srow, "收盘价", "close"))
+        if contract and reported_close is not None:
+            candidates.append((symbol, contract, reported_close))
+
+    corrections: list[dict] = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda c: fetch_contract_fn(c[0], c[1]), candidates))
+
+    def _same_close(a: float | None, b: float | None) -> bool:
+        if a is None or b is None:
+            return True
+        return abs(a - b) <= max(0.01, abs(a) * 1e-5)
+
+    for (symbol, contract, reported_close), bar_map in zip(candidates, results):
+        if not bar_map:
+            continue
+        last_bar_day = sorted(bar_map)[-1]
+        verified_close = bar_map[last_bar_day]["close"]
+        if verified_close is None or _same_close(verified_close, reported_close):
+            continue
+        old_series = series.get(symbol) or []
+        new_series = []
+        changed_rows = 0
+        for day, close in old_series:
+            row = day_rows.get((symbol, day))
+            row_contract = str(pick(row or {}, "主力合约代码", "dominant_id", "合约代码", "contract") or "").split(".")[0].strip().upper()
+            bar = bar_map.get(day)
+            if row_contract == contract and bar and not _same_close(bar["close"], close):
+                new_series.append((day, bar["close"]))
+                changed_rows += 1
+            else:
+                new_series.append((day, close))
+        series[symbol] = new_series
+        for day, close_new in new_series:
+            row = day_rows.get((symbol, day))
+            if not row:
+                continue
+            row_contract = str(pick(row, "主力合约代码", "dominant_id", "合约代码", "contract") or "").split(".")[0].strip().upper()
+            bar = bar_map.get(day)
+            if row_contract != contract or not bar:
+                continue
+            updates = {
+                "open": bar.get("open"), "开盘价": bar.get("open"),
+                "high": bar.get("high"), "最高价": bar.get("high"),
+                "low": bar.get("low"), "最低价": bar.get("low"),
+                "close": bar["close"], "收盘价": bar["close"],
+                "prev_settlement": bar.get("prev_settlement"), "前结算价": bar.get("prev_settlement"),
+                "settlement": bar.get("settlement"), "结算价": bar.get("settlement"),
+                "volume": bar.get("volume"), "成交量": bar.get("volume"),
+                "total_turnover": bar.get("total_turnover"), "成交额": bar.get("total_turnover"),
+                "open_interest": bar.get("open_interest"), "持仓量": bar.get("open_interest"),
+            }
+            for k, v in updates.items():
+                if v is not None:
+                    row[k] = v
+        corrections.append({
+            "symbol": symbol, "contract": contract,
+            "reportedClose": reported_close, "verifiedClose": verified_close,
+            "seriesRowsFixed": changed_rows,
+        })
+        print(f"  [fix] {symbol} 主力标签 {contract} 序列价 {reported_close} → 逐合约实测 {verified_close}（修正 {changed_rows} 期，已同步前结算/量仓）")
+    return corrections
+
+
 def main() -> None:
     if not RUN_DATE:
         print("[error] 需指定 REPORT_DATE=YYYYMMDD")
@@ -428,6 +546,11 @@ def main() -> None:
             f"[warn] 快照交易日期 {sorted(snap_dates)} 未全部等于报告日 {RUN_DATE}"
             "（快照仅返回最新时段）→ 行情改用主力日线序列回填"
         )
+        # 2026-12-25：Fiona 主力接口偶发标签与价格错位（EC 实测），回填前用逐合约时序复核
+        series_fixes = fix_mismatched_series_rows(symbols, series, day_rows, RUN_DATE)
+        if series_fixes:
+            (RAW_DIR / f"series_label_fixes_{RUN_DATE}.json").write_text(
+                json.dumps(series_fixes, ensure_ascii=False, indent=2), encoding="utf-8")
 
     quote_rows: list[dict] = []
     ths_rows: list[dict] = []

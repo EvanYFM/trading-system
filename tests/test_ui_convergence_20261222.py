@@ -28,7 +28,8 @@ def rule_block(selector: str) -> str:
 class NavGroupTests(unittest.TestCase):
     def test_three_nav_groups_with_ten_entries(self):
         self.assertEqual(HTML.count('class="nav-group"'), 3)
-        self.assertEqual(len(re.findall(r'class="nav-item[^"]*"\s+data-view="', HTML)), 10)
+        # 2026-12-25 新增「欧线观察」：投研 6 / 复盘 2 / 站点 3，共 11 个入口，仍三段可见不折叠
+        self.assertEqual(len(re.findall(r'class="nav-item[^"]*"\s+data-view="', HTML)), 11)
         for label in ("投研", "复盘", "站点"):
             self.assertIn(f'<span class="nav-group-label">{label}</span>', HTML)
 

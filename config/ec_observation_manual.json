@@ -1,0 +1,23 @@
+{
+  "_说明": "欧线观察手动录入配置（无免费自动源的数据才放这里，未录入一律为 null/空，不编造）。改后重跑 dashboard 或日更生效。",
+  "fitFactor": 0.7,
+  "stageOverride": null,
+  "capacity": {
+    "_说明": "手录物流指标，未核实保持 null；updatedAt 填录入日期 YYYY-MM-DD",
+    "updatedAt": null,
+    "plannedCapacityTeu": null,
+    "loadFactorPct": null,
+    "portCongestionDays": null
+  },
+  "entries": [],
+  "_entries示例": {
+    "date": "2026-12-25",
+    "carrier": "MSK",
+    "openPrice": 5200,
+    "announcedPrice": 6000,
+    "followCarriers": 3,
+    "remainingCapacity": "正常",
+    "stage": "开舱验证",
+    "_字段取值": "openPrice/announcedPrice 单位 USD/FEU；followCarriers 跟涨家数整数；remainingCapacity 取 宽松/正常/紧张；stage 取 宣涨定价/开舱验证/成交验证/装载验证/指数兑现；同日同船司追加新条覆盖旧条"
+  }
+}

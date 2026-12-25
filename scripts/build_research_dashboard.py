@@ -22,6 +22,11 @@ try:
 except ImportError:
     from focus_technical_overlay import apply_focus_scores, load_observations, write_browser_data
 
+try:
+    from .ec_observation import build_ec_observation
+except ImportError:
+    from ec_observation import build_ec_observation
+
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_ROOT = ROOT / "output"
@@ -1785,6 +1790,22 @@ def build_hero(snapshot: dict[str, object]) -> dict[str, object]:
     }
 
 
+def build_ec_snapshot_block(report_date: str) -> dict | None:
+    """读取 fetch_ec_observation.py 生成的原料 JSON 与手录配置，构建快照 EC 块。缺文件返回 None。"""
+    raw_path = ROOT / "data" / "ec_observation.json"
+    manual_path = ROOT / "config" / "ec_observation_manual.json"
+    if not raw_path.exists():
+        print(f"[warn] 未找到 {raw_path}，快照 EC 块留空（先跑 make ec REPORT_DATE={report_date}）")
+        return None
+    try:
+        raw = read_json(raw_path)
+        manual = read_json(manual_path) if manual_path.exists() else {}
+        return build_ec_observation(raw, report_date, manual)
+    except Exception as exc:
+        print(f"[warn] EC 观察块构建失败（不阻断主站快照）: {exc}")
+        return None
+
+
 def finalize_cta_snapshot(snapshot: dict, history: list[dict], path: Path) -> None:
     date = snapshot['date']
     snapshot['cta'] = build_cta_rows(history, load_loss_rows(date), load_option_rows(date))
@@ -1793,6 +1814,8 @@ def finalize_cta_snapshot(snapshot: dict, history: list[dict], path: Path) -> No
     apply_focus_scores(snapshot, load_observations())
     # Hero 放在 apply_focus_scores 之后：人工复核过的技术分改写要反映到判读块。
     snapshot['hero'] = build_hero(snapshot)
+    # 欧线观察（2026-12-25）：独立现金交割品种，无席位/仓单；build_ec_observation 内部严格截断到 <= report_date。
+    snapshot['ec'] = build_ec_snapshot_block(date)
     # Do not touch the valid snapshot until all score and baseline checks have passed.
     temporary = path.with_suffix('.json.tmp')
     temporary.write_text(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
