@@ -253,10 +253,12 @@ def parse_drewry_cancelled(html_text: str) -> dict | None:
         return None
     d_str = _dmy_to_iso(m.group(1), m.group(2), m.group(3), int(m.group(3)))
     snippet = m.group(0)
+    win_start = re.sub(r"\s+", " ", m.group(5))
+    win_end = re.sub(r"\s+", " ", m.group(6))
     return {
         "date": d_str,
         "pct": float(m.group(4)),
-        "windowLabel": f"{re.sub(r'\s+', ' ', m.group(5))} ~ {re.sub(r'\s+', ' ', m.group(6))}",
+        "windowLabel": f"{win_start} ~ {win_end}",
         "text": snippet,
         "url": DREWRY_CANCELLED_URL,
         "scopeNote": "Drewry 公开摘要为东西向干线合计空班占比，非亚洲—北欧单航线口径；单航线空班数需登录 Drewry，未自动接入。",
