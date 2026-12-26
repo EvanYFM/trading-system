@@ -19,3 +19,5 @@
 权限阻塞：审计时 trading-system 与 futures-journal-data 实际公开；请求改私有被PAT管理权限不足拒绝。必须由管理员修正，不能把README中的“私有”当作真实访问控制。
 
 历史分析口径和旧实施过程完整保留在 [归档](archive/2026-09-13-codex-handoff.md)，按需要查阅，不要每次任务全文读取。
+
+2026-12-26 MOMO补齐欧线公开证据：`config/ec_observation_manual.json.publicEvidence` 保存逐条来源日、适用窗口、路线/箱型、区间/单位、证据层级及来源链接；`public_evidence_rows` 按报告日截断、同ID去重并保留未知空值，写入 `ec.publicEvidence`，欧线手录区另表展示、不直接计分、不把研报报价当成交或把港口待泊当装载率。新数据只追加或按同ID核实修订；注意2026-12-25的欧洲40尺媒体数据来源日为12/26，不能回填为12/25已知。修复Drewry空班摘要年龄方向与手录跨船司环比。

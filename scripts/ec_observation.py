@@ -476,6 +476,70 @@ def ec_contract_exclusion_reasons(row: dict) -> list[str]:
     return reasons
 
 
+def latest_expected_scfi_release(report_date: str) -> str | None:
+    """Known end-2026 and official 2027 release calendar; no inferred holiday releases."""
+    day = iso_date(report_date)
+    if not day or not "2026-12-18" <= day <= "2027-12-31":
+        return None
+    dates = ["2026-12-18", "2026-12-25", "2026-12-31"]
+    # SSE 2026-11-24 announcement; 02-12 omitted, 01-01/02-05/10-01 moved to Thursday.
+    month_days = {1:(8,15,22,29),2:(4,19,26),3:(5,12,19,26),4:(2,9,16,23,30),
+                  5:(7,14,21,28),6:(4,11,18,25),7:(2,9,16,23,30),8:(6,13,20,27),
+                  9:(3,10,17,24,30),10:(8,15,22,29),11:(5,12,19,26),12:(3,10,17,24,31)}
+    dates.extend(f"2027-{m:02d}-{d:02d}" for m, ds in month_days.items() for d in ds)
+    return max((d for d in dates if d <= day), default=None)
+
+
+def public_evidence_rows(manual: dict, report_date: str) -> list[dict]:
+    """Public source ledger, never drives scoring; as-of release date prevents look-ahead."""
+    report_iso = iso_date(report_date)
+    if not report_iso:
+        return []
+    accepted = {}
+    for row in manual.get("publicEvidence") or []:
+        if not isinstance(row, dict):
+            continue
+        day = iso_date(row.get("publishedDate"))
+        if not day or day > report_iso or not all(row.get(k) for k in ("id", "kind", "subject", "period", "scope", "level", "source", "url")):
+            continue
+        if not str(row["url"]).startswith("https://"):
+            continue
+        lo, hi = to_float(row.get("min")), to_float(row.get("max"))
+        if (lo is None) != (hi is None) or (lo is not None and (hi < lo or not row.get("unit"))):
+            continue
+        accepted[str(row["id"])] = {
+            **{k: str(row.get(k) or "") for k in ("id", "kind", "subject", "period", "scope", "unit", "level", "source", "url", "note")},
+            "publishedDate": day, "min": lo, "max": hi,
+        }
+    return sorted(accepted.values(), key=lambda r: (r["publishedDate"], r["id"]), reverse=True)
+
+
+def annotate_public_evidence(chain: dict, rows: list[dict], report_date: str, load_factor=None) -> None:
+    """Show evidence coverage without turning proxy readings into verified stage outcomes."""
+    asof = date.fromisoformat(iso_date(report_date))
+    recent = [r for r in rows if (asof - date.fromisoformat(r["publishedDate"])).days <= 30]
+    by_kind = {k: [r for r in recent if r["kind"] == k] for k in ("宣涨", "开舱", "港口等待")}
+    for st in chain.get("stages", []):
+        key = st.get("key")
+        if key in ("announce", "open") and st.get("status") == "empty":
+            k = "宣涨" if key == "announce" else "开舱"
+            count = len(by_kind[k])
+            if count:
+                st.update(value=f"{count} 条", unit="近30日公开记录", status="warn",
+                          detail="见第七节公开证据：分船司、适用周与原始来源；非实际成交。" if key == "announce"
+                          else "见第七节公开报价线索；实际可订舱位、统一附加费及成交未全部核实。")
+        elif key == "deal":
+            st["status"] = "warn"
+            st["label"] = "③ 成交验证（代理）"
+            st["detail"] += "；SCFI 是报价/订舱代理，不等于实际离港成交。"
+        elif key == "load" and load_factor is None:
+            st["label"] = "④ 装载验证（缺实绩）"
+            st["value"] = "—"
+            st["unit"] = "实际装载率未核实"
+            st["status"] = "empty"
+            st["detail"] += f"；另有港口待泊样本 {len(by_kind['港口等待'])} 条（见第七节），不替代装载率。"
+
+
 def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None) -> dict:
     """由原料数据与手录配置生成当日 EC 观察块（全部规则确定、可追溯、不写未来信息）。"""
     raw = raw or {}
@@ -535,6 +599,7 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
     scfi_prev = scfi_series[-2] if len(scfi_series) >= 2 else None
     scfi_wow = _pct_change(scfi_latest["value"], scfi_prev["value"]) if (scfi_latest and scfi_prev) else None
     days_since_scfi = (report_d - date.fromisoformat(scfi_latest["date"])).days if scfi_latest else None
+    expected_scfi = latest_expected_scfi_release(report_iso)
     scfi_block = {
         "date": scfi_latest["date"] if scfi_latest else None,
         "value": scfi_latest["value"] if scfi_latest else None,
@@ -542,12 +607,13 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
         "wowPct": scfi_wow,
         "ret4wPct": _pct_change(scfi_latest["value"], scfi_series[-5]["value"]) if len(scfi_series) >= 5 else None,
         "daysSinceRelease": days_since_scfi,
-        "stale": (days_since_scfi is None or days_since_scfi > 10),
+        "expectedReleaseDate": expected_scfi,
+        "stale": (not scfi_latest or scfi_latest["date"] < expected_scfi) if expected_scfi else (days_since_scfi is None or days_since_scfi > 10),
         "history": [[s["date"], s["value"]] for s in scfi_series[-26:]],
     }
 
     if scfi_block["stale"]:
-        data_quality.append(f"SCFI 最新一期日期 {scfi_block['date'] or '缺失'}，距报告日 {days_since_scfi if days_since_scfi is not None else '—'} 天，未刷新则不参与方向判定。")
+        data_quality.append(f"SCFI 最新一期日期 {scfi_block['date'] or '缺失'}，距报告日 {days_since_scfi if days_since_scfi is not None else '—'} 天，应有最新发布期 {expected_scfi or '未核'}，未刷新则不参与方向判定。")
 
     if scfi_wow is not None and scfis_wow is not None and not scfi_block["stale"]:
         if scfi_wow < 0 and scfis_wow > 0:
@@ -624,7 +690,7 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
     if entries:
         manual_last_entry = entries[-1]
         # 前一条对比只取与最新一条不同的日期（同日多次修订不当作两周）
-        others = [e for e in entries[:-1] if e["date"] < manual_last_entry["date"]]
+        others = [e for e in entries[:-1] if e["date"] < manual_last_entry["date"] and e["carrier"] == manual_last_entry["carrier"]]
         manual_prev_entry = others[-1] if others else None
 
     # 手录派生
@@ -887,7 +953,7 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
             + "：船期延误占用有效运力，对运价构成供给支撑（注意月度口径）",
             "亚洲—欧洲准班率回升至 30% 以上，周转瓶颈缓解",
         )
-    dc_pct = to_float(drewry_cancelled.get("pct")) if (drewry_cancelled and (date.fromisoformat(drewry_cancelled["date"]) - report_d).days <= 14 and date.fromisoformat(drewry_cancelled["date"]) <= report_d) else None
+    dc_pct = to_float(drewry_cancelled.get("pct")) if (drewry_cancelled and (report_d - date.fromisoformat(drewry_cancelled["date"])).days <= 14 and date.fromisoformat(drewry_cancelled["date"]) <= report_d) else None
     if dc_pct is not None:
         if dc_pct < 5:
             add_rule("long", 1, f"Drewry 空班占比（东西干线整体，{drewry_cancelled['date']}）仅 {dc_pct:.1f}%：航司未大规模抽班，供给收缩支撑弱（非欧线单独口径）", "干线空班占比升至 8% 以上")
@@ -1089,6 +1155,9 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
         "stageOverrideLabel": f"人工指定当前阶段：{manual_block['stageOverride']}" if manual_block["stageOverride"] else None,
     }
 
+    public_rows = public_evidence_rows(manual, report_iso)
+    annotate_public_evidence(stage_block, public_rows, report_iso, to_float(cap_manual.get("loadFactorPct")))
+
     # 汇总风险：取各合约最大分与主力合约读数
     main_row = next((r for r in curve if r["isMain"]), curve[0] if curve else None)
     overall_l = max((r["longRisk"]["score"] for r in curve), default=0)
@@ -1190,6 +1259,7 @@ def build_ec_observation(raw: dict, report_date: str, manual: dict | None = None
         "spreads": spreads,
         "live": live_block,
         "manual": manual_block,
+        "publicEvidence": public_rows,
         "riskSummary": risk_summary,
         "dataQuality": data_quality,
         "gaps": gaps,

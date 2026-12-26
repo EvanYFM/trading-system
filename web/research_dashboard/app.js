@@ -450,7 +450,7 @@ function localEcManualCalc(ec, saved) {
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
   if (!entries.length) return `<p class="ec-muted">本浏览器尚未录入开舱/宣涨价。录入后此处即时试算落地率与拟合现货锚；基线合约风险卡仍以快照（含 config 手录）为准。</p>`;
   const latest = entries[entries.length - 1];
-  const prev = [...entries.slice(0, -1)].reverse().find((e) => e.date < latest.date && e.openPrice != null);
+  const prev = [...entries.slice(0, -1)].reverse().find((e) => e.date < latest.date && e.carrier === latest.carrier && e.openPrice != null);
   const fit = Number(saved.fitFactor) > 0 ? Number(saved.fitFactor) : (ec.manual?.fitFactor || 0.7);
   const lrate = latest.openPrice != null && latest.announcedPrice ? latest.openPrice / latest.announcedPrice : null;
   const anchor = latest.openPrice != null ? latest.openPrice * fit : null;
@@ -463,20 +463,42 @@ function localEcManualCalc(ec, saved) {
     <div class="ec-local-metrics">
       <div><small>落地率（开舱/宣涨）</small><strong class="${lrate == null ? "" : lrate < 1 ? "bear-text" : "bull-text"}">${lrate == null ? "—" : `${(lrate * 100).toFixed(1)}%`}</strong></div>
       <div><small>开舱前后周变化</small><strong class="${wow == null ? "" : signClass(wow)}">${wow == null ? "—" : ecSignedPct(wow, 1)}</strong></div>
-      <div><small>拟合现货锚（开舱×${fit}）</small><strong>${anchor == null ? "—" : ecNum(anchor, 1)} 点</strong></div>
+      <div><small>静态试算（开舱×${fit}，非交割均值）</small><strong>${anchor == null ? "—" : ecNum(anchor, 1)} 点</strong></div>
       <div><small>手录日期 / 船司</small><strong>${escapeHtml(latest.date)} · ${escapeHtml(latest.carrier || "—")}</strong></div>
     </div>
-    <p class="ec-muted">落地率 &lt; 100% 表示开舱打折揽货（偏空验证）；拟合锚高于盘面则该合约对锚折价（已计入现货下调预期），反之溢价。</p>
+    <p class="ec-muted">落地率 &lt; 100% 表示开舱打折揽货（偏空验证）；同一离港周及费用口径可比时才有解释意义；此静态试算不能外推到远月或直接解释盘面为已计入下跌。</p>
     <div class="ec-table-wrap"><table class="instrument-table ec-table"><thead><tr><th>合约</th><th>收盘（快照日）</th><th>相对拟合锚偏离</th></tr></thead><tbody>${devRows}</tbody></table></div>
   </div>`;
 }
+
+function ecPublicEvidencePanel(ec) {
+  const rows = ec.publicEvidence || [];
+  if (!rows.length) return "";
+  const order = ["宣涨", "开舱", "辅助指数", "计划运力", "港口等待"];
+  const groups = [...new Set([...order, ...rows.map((r) => r.kind)])];
+  const displayNumber = (r) => {
+    if (r.min == null || r.max == null) return "—";
+    return r.min === r.max ? ecNum(r.min, Number.isInteger(r.min) ? 0 : 2) : `${ecNum(r.min, 0)}–${ecNum(r.max, 0)}`;
+  };
+  return `<div class="ec-manual-box"><h3>公开证据补充 · MOMO</h3>
+    <p class="ec-note-line">按来源发布日期截断至本快照日；计划、报价、实际成交与结算不混算。此补充不直接计分，不生成固定换算锚。历史观察按原日期保留。</p>
+    ${groups.map((kind) => {
+      const list = rows.filter((r) => r.kind === kind);
+      if (!list.length) return "";
+      return `<details${(kind === "宣涨" || kind === "开舱") ? " open" : ""}><summary>${escapeHtml(kind)} · ${list.length} 条</summary>
+      <div class="ec-table-wrap"><table class="instrument-table ec-table"><thead><tr><th>来源日 / 观察项</th><th>适用窗口与范围</th><th>读数</th><th>证据层级 / 来源</th><th>口径限制</th></tr></thead><tbody>
+      ${list.slice(0, 30).map((r) => `<tr><td><strong>${escapeHtml(r.subject)}</strong><br><small class="ec-muted">${escapeHtml(r.publishedDate)}</small></td><td>${escapeHtml(r.period)}<br><small class="ec-muted">${escapeHtml(r.scope)}</small></td><td class="num">${escapeHtml(displayNumber(r))}<br><small>${escapeHtml(r.unit)}</small></td><td>${escapeHtml(r.level)}<br>${/^https:\/\//.test(r.url) ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noreferrer">${escapeHtml(r.source)} ↗</a>` : escapeHtml(r.source)}</td><td>${escapeHtml(r.note)}</td></tr>`).join("")}</tbody></table></div></details>`;
+    }).join("")}
+    <p class="ec-muted">真实成交、实际装载率、每日余舱或同口径计划→实际运力未核实的仍留空；港口待泊样本不等于全航线拥堵平均值。</p></div>`;
+}
+
 
 function ecManualPanel(ec) {
   const local = loadLocalEcManual() || {};
   const entries = local.entries || [];
   const last = entries[entries.length - 1] || {};
   const fit = local.fitFactor || ec.manual?.fitFactor || 0.7;
-  return `<div class="ec-manual-box">
+  return `${ecPublicEvidencePanel(ec)}<div class="ec-manual-box">
     <div class="ec-manual-grid">
       <label>手录日期<input id="ecMDate" type="date" value="${escapeHtml(local.lastDate || state.date || ec.asOf || "")}"></label>
       <label>船司简称<input id="ecMCarrier" type="text" maxlength="16" placeholder="如 MSK / CMA" value="${escapeHtml(last.carrier || "")}"></label>
